@@ -183,6 +183,18 @@ class ActionRegistry:
 
             "GET_MEMORY":
                 self.board_actions.get_memory,
+
+            "GET_BOARD_MODEL":
+                self.board_actions.get_board_model,
+
+            "GET_CPU_CORES":
+                self.board_actions.get_cpu_cores,
+
+            "GET_CPU_INFO":
+                self.board_actions.get_cpu_info,
+
+            "GET_BOARD_PROFILE":
+                self.board_actions.get_board_profile,
         }
 
     # ==========================================================

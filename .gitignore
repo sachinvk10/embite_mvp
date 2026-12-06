@@ -16,6 +16,7 @@ htmlcov/
 
 # Reports and logs
 reports/
+**/report/runs/
 *.log
 
 # IDE

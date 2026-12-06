@@ -1,0 +1,7 @@
+# Wireless interface (PORT2 when eth0 is PORT1; adjust NET_SELECT if needed).
+
+NET_DETECT
+NET_SELECT 2
+NET_STATUS
+NET_ADDRESSES
+NET_STATS

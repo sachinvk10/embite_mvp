@@ -135,11 +135,16 @@ Example USB.tst:
     STORAGE_UNMOUNT
 """
 
+import argparse
 import getpass
+import os
 import sys
 from pathlib import Path
 
 from board_actions.board_actions import BoardActions
+from lib.hdmi import HDMI
+from lib.network import NetworkValidation
+from lib.pm import PowerManagement
 from lib.storage import Storage
 from lib.usb import USB
 from utility.action_registry import ActionRegistry
@@ -148,6 +153,48 @@ from utility.executor import TestExecutor
 from utility.logger import RunLogger
 from utility.parser import TestParser
 from utility.runtime_context import RuntimeContext
+from utility.email_report import (
+    send_run_report_email,
+    write_html_report_file,
+)
+from utility.test_selection import (
+    format_suite_help,
+    resolve_test_files,
+)
+
+
+def parse_cli(argument_list):
+    """
+    Parse EmbITE command-line arguments.
+    """
+
+    parser = argparse.ArgumentParser(
+        prog="python -m src.embite",
+        description=(
+            "Run EmbITE validation for a project. "
+            "Use --suite to run named test groups (USB, HDMI, OS, etc.)."
+        ),
+    )
+
+    parser.add_argument(
+        "project_path",
+        help=(
+            "Project directory containing config/project.yaml "
+            "(e.g. projects/raspberry_pi5)"
+        ),
+    )
+
+    parser.add_argument(
+        "--suite",
+        "-s",
+        metavar="NAMES",
+        help=(
+            "Comma-separated suite names from project.yaml 'suites:' "
+            "(example: os,hdmi or usb). Replaces the default 'tests:' list."
+        ),
+    )
+
+    return parser.parse_args(argument_list)
 
 
 def main():
@@ -156,11 +203,14 @@ def main():
 
     Command-line syntax:
 
-        python -m src.embite <project_path>
+        python -m src.embite <project_path> [--suite NAMES]
 
-    Example:
+    Examples:
 
         python -m src.embite projects/raspberry_pi5
+        python -m src.embite projects/raspberry_pi5 --suite hdmi
+        python -m src.embite projects/raspberry_pi5 --suite os,hdmi
+        python -m src.embite projects/raspberry_pi5 --suite all
 
     Execution Flow:
         1. Validate command-line arguments.
@@ -199,21 +249,15 @@ def main():
     """
 
     # ==========================================================
-    # COMMAND-LINE VALIDATION
+    # COMMAND-LINE
     # ==========================================================
 
-    if len(sys.argv) != 2:
-        print(
-            "Usage: python -m src.embite <project_path>"
-        )
-        raise SystemExit(2)
+    cli_args = parse_cli(
+        sys.argv[1:]
+    )
 
-    # Example:
-    #
-    #   projects/raspberry_pi5
-    #
     project_path = Path(
-        sys.argv[1]
+        cli_args.project_path
     )
 
     # Every EmbITE project has its own project.yaml.
@@ -267,13 +311,18 @@ def main():
     #   - tests/USB.tst
     # ----------------------------------------------------------
 
-    tests_config = (
-        config.get(
-            "tests",
-            [],
+    try:
+        tests_config, tests_selection_label = resolve_test_files(
+            config,
+            cli_args.suite,
         )
-        or []
-    )
+    except ValueError as exc:
+        print(str(exc))
+        suites = config.get("suites") or {}
+        if suites:
+            print("\nDefined suites in project.yaml:\n")
+            print(format_suite_help(suites))
+        raise SystemExit(2) from exc
 
     # ----------------------------------------------------------
     # Reporting configuration
@@ -300,6 +349,30 @@ def main():
     storage_config = (
         config.get(
             "storage",
+            {},
+        )
+        or {}
+    )
+
+    hdmi_config = (
+        config.get(
+            "hdmi",
+            {},
+        )
+        or {}
+    )
+
+    pm_config = (
+        config.get(
+            "pm",
+            {},
+        )
+        or {}
+    )
+
+    network_config = (
+        config.get(
+            "network",
             {},
         )
         or {}
@@ -364,6 +437,28 @@ def main():
 
     overall_status = "PASS"
 
+    connection_config_early = (
+        dut_config.get(
+            "connection",
+            {},
+        )
+        or {}
+    )
+
+    run_report = {
+        "project_name": project_name,
+        "tests_selection_label": tests_selection_label,
+        "connection_host": connection_config_early.get(
+            "host",
+            "unknown",
+        ),
+        "board_profile_text": "",
+        "test_runs": [],
+        "overall_status": "PASS",
+    }
+
+    log_path_for_email = None
+
     try:
 
         # ======================================================
@@ -385,6 +480,15 @@ def main():
         logger.info(
             f"Configuration: {config_path}"
         )
+
+        logger.info(
+            f"Test selection: {tests_selection_label}"
+        )
+
+        for test_entry in tests_config:
+            logger.info(
+                f"  - {test_entry}"
+            )
 
         if logger.log_path:
 
@@ -441,9 +545,14 @@ def main():
             False,
         ):
 
-            password = getpass.getpass(
-                "DUT password: "
+            password = os.environ.get(
+                "EMBITE_DUT_PASSWORD",
             )
+
+            if not password:
+                password = getpass.getpass(
+                    "DUT password: "
+                )
 
         # ======================================================
         # BOARD ACTIONS
@@ -509,6 +618,47 @@ def main():
         )
 
         # ======================================================
+        # DUT BOARD PROFILE (report header)
+        # ======================================================
+
+        logger.info(
+            "===== DUT board profile ====="
+        )
+
+        logger.info(
+            f"project_dut_name={dut_config.get('name', 'unknown')}"
+        )
+
+        logger.info(
+            f"project_platform={dut_config.get('platform', 'unknown')}"
+        )
+
+        logger.info(
+            f"connection_host={connection_config.get('host', 'unknown')}"
+        )
+
+        profile_text = ""
+
+        try:
+
+            profile_text = board.get_board_profile()
+            run_report["board_profile_text"] = profile_text
+
+            for line in profile_text.splitlines():
+
+                logger.info(line)
+
+        except Exception as exc:
+
+            logger.warning(
+                f"Board profile collection warning: {exc}"
+            )
+
+        logger.info(
+            "===== End board profile ====="
+        )
+
+        # ======================================================
         # CREATE SHARED RUNTIME CONTEXT
         # ======================================================
 
@@ -568,6 +718,24 @@ def main():
             storage_config=storage_config,
         )
 
+        hdmi = HDMI(
+            board_actions=board,
+            runtime_context=runtime_context,
+            hdmi_config=hdmi_config,
+        )
+
+        pm = PowerManagement(
+            board_actions=board,
+            runtime_context=runtime_context,
+            pm_config=pm_config,
+        )
+
+        net = NetworkValidation(
+            board_actions=board,
+            runtime_context=runtime_context,
+            network_config=network_config,
+        )
+
         # ======================================================
         # REGISTER USB DSL APIs
         # ======================================================
@@ -578,6 +746,11 @@ def main():
         action_registry.register(
             "USB_LIST",
             usb.list_devices,
+        )
+
+        action_registry.register(
+            "USB_PERIPHERALS",
+            usb.peripherals,
         )
 
         # USB_DETECT
@@ -684,6 +857,193 @@ def main():
         )
 
         # ======================================================
+        # REGISTER HDMI DSL APIs
+        # ======================================================
+
+        action_registry.register(
+            "HDMI_LIST",
+            hdmi.list_ports,
+        )
+
+        action_registry.register(
+            "HDMI_DETECT",
+            hdmi.detect_ports,
+        )
+
+        action_registry.register(
+            "HDMI_SELECT",
+            hdmi.select_ports,
+        )
+
+        action_registry.register(
+            "HDMI_STATUS",
+            hdmi.status,
+        )
+
+        action_registry.register(
+            "HDMI_EDID",
+            hdmi.edid,
+        )
+
+        action_registry.register(
+            "HDMI_MODES",
+            hdmi.modes,
+        )
+
+        action_registry.register(
+            "HDMI_CURRENT_MODE",
+            hdmi.current_mode,
+        )
+
+        action_registry.register(
+            "HDMI_SET_MODE",
+            hdmi.set_mode,
+        )
+
+        action_registry.register(
+            "HDMI_AUDIO",
+            hdmi.audio,
+        )
+
+        action_registry.register(
+            "HDMI_SIGNAL",
+            hdmi.signal,
+        )
+
+        action_registry.register(
+            "HDMI_EDID_DUMP",
+            hdmi.edid_dump,
+        )
+
+        action_registry.register(
+            "HDMI_TIMING",
+            hdmi.timing,
+        )
+
+        action_registry.register(
+            "HDMI_BANDWIDTH",
+            hdmi.bandwidth,
+        )
+
+        action_registry.register(
+            "HDMI_LINK_INFO",
+            hdmi.link_info,
+        )
+
+        action_registry.register(
+            "HDMI_AUDIO_DETAIL",
+            hdmi.audio_detail,
+        )
+
+        # ======================================================
+        # POWER MANAGEMENT (PM) DSL
+        # ======================================================
+
+        action_registry.register(
+            "PM_LIST",
+            pm.list_capabilities,
+        )
+
+        action_registry.register(
+            "PM_DETECT",
+            pm.detect,
+        )
+
+        action_registry.register(
+            "PM_CPU_INFO",
+            pm.cpu_info,
+        )
+
+        action_registry.register(
+            "PM_CPU_IDLE",
+            pm.cpu_idle,
+        )
+
+        action_registry.register(
+            "PM_THERMAL",
+            pm.thermal,
+        )
+
+        action_registry.register(
+            "PM_THROTTLE",
+            pm.throttle,
+        )
+
+        action_registry.register(
+            "PM_POWER_SUPPLY",
+            pm.power_supply,
+        )
+
+        action_registry.register(
+            "PM_SUSPEND_INFO",
+            pm.suspend_info,
+        )
+
+        # ======================================================
+        # NETWORK / ETHERNET DSL
+        # ======================================================
+
+        action_registry.register(
+            "NET_CAPABILITIES",
+            net.capabilities,
+        )
+
+        action_registry.register(
+            "NET_LIST",
+            net.list_interfaces,
+        )
+
+        action_registry.register(
+            "NET_DETECT",
+            net.detect,
+        )
+
+        action_registry.register(
+            "NET_SELECT",
+            net.select_interfaces,
+        )
+
+        action_registry.register(
+            "NET_STATUS",
+            net.status,
+        )
+
+        action_registry.register(
+            "NET_ADDRESSES",
+            net.addresses,
+        )
+
+        action_registry.register(
+            "NET_ETHTOOL",
+            net.ethtool_info,
+        )
+
+        action_registry.register(
+            "NET_STATS",
+            net.statistics,
+        )
+
+        action_registry.register(
+            "NET_ROUTES",
+            net.routes,
+        )
+
+        action_registry.register(
+            "NET_GATEWAY",
+            net.gateway,
+        )
+
+        action_registry.register(
+            "NET_DNS",
+            net.dns,
+        )
+
+        action_registry.register(
+            "NET_PING",
+            net.ping_check,
+        )
+
+        # ======================================================
         # DSL PARSER AND EXECUTOR
         # ======================================================
 
@@ -754,6 +1114,13 @@ def main():
 
             results = executor.execute(
                 actions
+            )
+
+            run_report["test_runs"].append(
+                {
+                    "file": str(test_file),
+                    "results": results,
+                }
             )
 
             # ==================================================
@@ -880,7 +1247,69 @@ def main():
             f"Final status: {overall_status}"
         )
 
+        log_path_for_email = logger.log_path
+
+        run_report["overall_status"] = overall_status
+
         logger.close()
+
+        html_report_path = None
+
+        if log_path_for_email:
+
+            try:
+
+                html_report_path = write_html_report_file(
+                    run_report,
+                    Path(log_path_for_email),
+                )
+
+                print(
+                    f"HTML report: {html_report_path}",
+                    file=sys.stdout,
+                )
+
+            except Exception as exc:
+
+                print(
+                    f"HTML report write failed: {exc}",
+                    file=sys.stderr,
+                )
+
+        email_config = config.get("email") or {}
+
+        if not email_config:
+
+            email_config = (
+                reporting_config.get(
+                    "email",
+                    {},
+                )
+                or {}
+            )
+
+        if email_config.get("enabled"):
+
+            try:
+
+                email_status = send_run_report_email(
+                    email_config,
+                    run_report,
+                    log_path_for_email,
+                    html_report_path,
+                )
+
+                print(
+                    email_status,
+                    file=sys.stdout,
+                )
+
+            except Exception as exc:
+
+                print(
+                    f"Email report failed: {exc}",
+                    file=sys.stderr,
+                )
 
 
 # ==============================================================

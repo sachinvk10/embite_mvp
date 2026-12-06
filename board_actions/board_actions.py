@@ -296,6 +296,127 @@ class BoardActions:
             "DUT memory information",
         )
 
+    def get_board_model(self):
+        """
+        DSL: GET_BOARD_MODEL
+        """
+
+        return self._execute_value(
+            "tr -d '\\0' < /proc/device-tree/model "
+            "2>/dev/null "
+            "|| tr -d '\\0' "
+            "< /sys/firmware/devicetree/base/model "
+            "2>/dev/null "
+            "|| echo unknown",
+            "DUT board model",
+        )
+
+    def get_cpu_cores(self):
+        """
+        DSL: GET_CPU_CORES
+        """
+
+        return self._execute_value(
+            "nproc",
+            "DUT CPU core count",
+        )
+
+    def get_cpu_info(self):
+        """
+        DSL: GET_CPU_INFO
+        """
+
+        return self._execute_value(
+            "grep -m1 -E '^Model|^model name|^Hardware' "
+            "/proc/cpuinfo "
+            "|| echo unknown",
+            "DUT CPU information",
+        )
+
+    def get_board_profile(self):
+        """
+        DSL: GET_BOARD_PROFILE
+
+        Multi-line board summary for reports.
+        """
+
+        collectors = [
+            (
+                "hostname",
+                "hostname",
+            ),
+            (
+                "board_model",
+                "tr -d '\\0' < /proc/device-tree/model "
+                "2>/dev/null "
+                "|| tr -d '\\0' "
+                "< /sys/firmware/devicetree/base/model "
+                "2>/dev/null "
+                "|| echo unknown",
+            ),
+            (
+                "ip_address",
+                "hostname -I",
+            ),
+            (
+                "os",
+                "grep '^PRETTY_NAME=' /etc/os-release "
+                "| cut -d= -f2- | tr -d '\"'",
+            ),
+            (
+                "kernel",
+                "uname -r",
+            ),
+            (
+                "architecture",
+                "uname -m",
+            ),
+            (
+                "cpu_cores",
+                "nproc",
+            ),
+            (
+                "cpu_info",
+                "grep -m1 -E '^Model|^model name|^Hardware' "
+                "/proc/cpuinfo || echo unknown",
+            ),
+            (
+                "memory",
+                "free -h | grep -E '^Mem:'",
+            ),
+        ]
+
+        lines = []
+
+        for label, command in collectors:
+
+            try:
+
+                output, error = self.send_command(
+                    command
+                )
+
+                if error and not output:
+                    continue
+
+                value = (
+                    output.strip()
+                    .replace(
+                        "\n",
+                        " ",
+                    )
+                )
+
+                if value:
+                    lines.append(
+                        f"{label}={value}"
+                    )
+
+            except Exception:
+                continue
+
+        return "\n".join(lines)
+
     # ==========================================================
     # INTERNAL HELPERS
     # ==========================================================

@@ -26,12 +26,39 @@ RK3588 project structure
 
 Current DSL Actions
 
+System
+
 GET_HOSTNAME
 GET_IP_ADDRESS
 GET_OS
 GET_KERNEL
 GET_ARCHITECTURE
 GET_MEMORY
+
+USB / Storage
+
+USB_LIST
+USB_DETECT
+USB_SELECT
+STORAGE_INSPECT
+PARTITION_CREATE
+FILESYSTEM_CREATE
+(and related storage APIs)
+
+HDMI
+
+HDMI_LIST
+HDMI_DETECT
+HDMI_SELECT
+HDMI_STATUS
+HDMI_EDID
+HDMI_MODES
+HDMI_CURRENT_MODE
+HDMI_SET_MODE
+HDMI_AUDIO
+HDMI_SIGNAL
+
+See manual/HDMI_DSL.md for HDMI usage and example .tst files.
 
 Repository Structure
 
@@ -63,13 +90,21 @@ Activate the virtual environment:
 
 source .venv/bin/activate
 
-Run Raspberry Pi 5:
+Run Raspberry Pi 5 (default tests from project.yaml):
 
 python -m src.embite projects/raspberry_pi5
+
+Run only HDMI or mix suites:
+
+python -m src.embite projects/raspberry_pi5 --suite hdmi
+python -m src.embite projects/raspberry_pi5 --suite os,hdmi
+python -m src.embite projects/raspberry_pi5 --suite all
 
 Run RK3588:
 
 python -m src.embite projects/rk3588
+
+See manual/Test_suites.md for selective USB / HDMI / OS runs.
 
 Execution Flow
 

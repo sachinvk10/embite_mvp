@@ -122,6 +122,83 @@ tests:
   - tests/USB.tst
 
 
+# Named suites for selective runs (--suite). Comma-separate to mix.
+#
+#   python -m src.embite projects/raspberry_pi5 --suite hdmi
+#   python -m src.embite projects/raspberry_pi5 --suite os,hdmi
+#   python -m src.embite projects/raspberry_pi5 --suite all
+#
+# Without --suite, only the ``tests`` list above runs.
+
+suites:
+
+  os:
+    - tests/system.tst
+
+  usb:
+    - tests/USB.tst
+
+  usb_inventory:
+    - tests/USB_inventory.tst
+
+  hdmi:
+    - tests/HDMI.tst
+
+  # USB peripheral inventory + HDMI (no USB storage required).
+  usb_hdmi:
+    - tests/USB_inventory.tst
+    - tests/HDMI.tst
+
+  display_board:
+    - tests/HDMI_display_board.tst
+
+  peripheral_metadata:
+    - tests/peripheral_metadata.tst
+
+  pm:
+    - tests/PM.tst
+
+  pm_inventory:
+    - tests/PM_inventory.tst
+
+  pm_cpu:
+    - tests/PM_cpu.tst
+
+  pm_thermal:
+    - tests/PM_thermal.tst
+
+  pm_read_only:
+    - tests/PM_read_only.tst
+
+  # Read-only DUT validation: OS, USB inventory, HDMI, PM (no storage / no C-states).
+  validation:
+    - tests/system.tst
+    - tests/USB_inventory.tst
+    - tests/HDMI.tst
+    - tests/PM_read_only.tst
+    - tests/NET_read_only.tst
+
+  net:
+    - tests/NET.tst
+
+  net_inventory:
+    - tests/NET_inventory.tst
+
+  net_ethernet:
+    - tests/NET_ethernet.tst
+
+  net_read_only:
+    - tests/NET_read_only.tst
+
+  net_wireless:
+    - tests/NET_wireless.tst
+
+  all:
+    - tests/system.tst
+    - tests/USB.tst
+    - tests/HDMI.tst
+
+
 # ============================================================
 # REPORTING
 # ============================================================
@@ -140,6 +217,53 @@ reporting:
 
   # Show the same execution information on console.
   console: true
+
+
+# ============================================================
+# EMAIL REPORT (optional)
+# ============================================================
+#
+# Sends an organized summary after each run. Addresses are
+# configured here only — not hard-coded in EmbITE source.
+#
+# Gmail example:
+#   smtp_host: smtp.gmail.com
+#   smtp_port: 587
+#   use_tls: true
+#
+# Set SMTP password via environment (never in this file):
+#
+#   export EMBITE_SMTP_PASSWORD='your-app-password'
+#
+# ============================================================
+
+email:
+
+  enabled: false
+
+  smtp_host: smtp.gmail.com
+  smtp_port: 587
+  use_tls: true
+  use_ssl: false
+
+  # Login user (defaults to email.from if omitted).
+  username: sachin.vk10@gmail.com
+
+  from: sachin.vk10@gmail.com
+
+  to:
+    - sachin@nyxses.com
+
+  # Optional copy recipients.
+  cc: []
+
+  subject: "EmbITE run {project} - {status}"
+
+  # Attach styled HTML report (same file as report/runs/*.html).
+  attach_html: true
+
+  # Optional: also attach the plain-text run log.
+  attach_log: false
 
 
 # ============================================================
@@ -195,6 +319,25 @@ reporting:
 #   Unrelated system storage must never be modified.
 #
 # ============================================================
+
+hdmi:
+
+  # Raspberry Pi 5 has two micro-HDMI outputs.
+  expected_ports: 2
+
+# Power management (read-only validation; see manual/PM_power_management.md).
+pm: {}
+
+# Networking / Ethernet (read-only; see manual/NET_networking.md).
+network:
+
+  expected_ethernet: eth0
+
+  # Empty = NET_PING uses default IPv4 gateway.
+  ping_hosts: []
+
+  ping_count: 2
+  ping_timeout_sec: 3
 
 storage:
 
