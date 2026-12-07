@@ -5,6 +5,7 @@ HTML report helpers — board profile tables and USB inventory layout.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 
@@ -73,6 +74,87 @@ def _escape_html(text: str) -> str:
     )
 
 
+_VALIDATION_HEADING_BY_STEM = {
+    "system": "System Validation",
+    "USB": "USB Storage Validation",
+    "USB_inventory": "USB Validation",
+    "peripheral_metadata": "Peripheral Metadata Validation",
+    "HDMI": "HDMI Validation",
+    "HDMI_connected": "HDMI Validation (display connected)",
+    "HDMI_display_board": "HDMI Display Validation",
+    "PM": "Power Management Validation",
+    "PM_read_only": "Power Management Validation",
+    "PM_inventory": "Power Management Validation",
+    "PM_cpu": "Power Management Validation",
+    "PM_thermal": "Power Management Validation",
+    "NET": "Network Validation",
+    "NET_read_only": "Network Validation",
+    "NET_inventory": "Network Validation",
+    "NET_ethernet": "Network Validation",
+    "NET_wireless": "Network Validation",
+    "PCIe": "PCIe Validation",
+    "NVMe": "NVMe Validation",
+    "Storage": "Storage Validation",
+    "serial_read_only": "Serial Validation",
+}
+
+
+def test_file_validation_heading(file_path: str) -> str:
+    """
+    Map a ``tests/*.tst`` path to a report section title
+    (e.g. USB Validation, Network Validation).
+    """
+
+    stem = Path(file_path).stem
+
+    if stem in _VALIDATION_HEADING_BY_STEM:
+        return _VALIDATION_HEADING_BY_STEM[stem]
+
+    stem_lower = stem.lower()
+
+    if stem_lower.startswith("usb"):
+        return "USB Validation"
+
+    if stem_lower.startswith("net"):
+        return "Network Validation"
+
+    if stem_lower.startswith("hdmi"):
+        return "HDMI Validation"
+
+    if stem_lower.startswith("pm"):
+        return "Power Management Validation"
+
+    if "pcie" in stem_lower:
+        return "PCIe Validation"
+
+    if "nvme" in stem_lower:
+        return "NVMe Validation"
+
+    words = stem.replace("_", " ").strip()
+
+    if not words:
+        return "Test Validation"
+
+    return words.title() + " Validation"
+
+
+def test_file_display_path(file_path: str) -> str:
+    """Short relative-style path for subtitles under validation headings."""
+
+    text = str(file_path).replace("\\", "/")
+    marker = "/tests/"
+
+    if marker in text:
+        return "tests/" + text.split(marker, 1)[1]
+
+    name = Path(text).name
+
+    if name.endswith(".tst"):
+        return "tests/" + name
+
+    return text
+
+
 def html_board_profile_table(
     profile_text: str,
 ) -> str:
@@ -93,9 +175,9 @@ def html_board_profile_table(
         )
 
     return (
-        "<table class='profile-table'><tbody>"
+        "<div class='table-scroll'><table class='profile-table table-compact'><tbody>"
         + "".join(body)
-        + "</tbody></table>"
+        + "</tbody></table></div>"
     )
 
 
@@ -265,7 +347,7 @@ def html_usb_inventory_section(
             + "</h4>"
         )
         parts.append(
-            "<table class='meta-table'><tbody>"
+            "<div class='table-scroll'><table class='meta-table table-compact'><tbody>"
         )
 
         used_keys = set()
@@ -538,7 +620,7 @@ def html_pm_summary_section(
     if cap_rows:
         parts.append("<h3>Capabilities</h3>")
         parts.append(
-            "<table class='meta-table'><tbody>"
+            "<div class='table-scroll'><table class='meta-table table-compact'><tbody>"
         )
 
         for label, value in cap_rows:
@@ -550,14 +632,14 @@ def html_pm_summary_section(
                 + "</td></tr>"
             )
 
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     cpu = parse_pm_cpu_summary(cpu_text)
 
     if cpu:
         parts.append("<h3>CPU (core 0)</h3>")
         parts.append(
-            "<table class='meta-table'><tbody>"
+            "<div class='table-scroll'><table class='meta-table table-compact'><tbody>"
         )
 
         for label, value in cpu.items():
@@ -569,7 +651,7 @@ def html_pm_summary_section(
                 + "</td></tr>"
             )
 
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     thermal_rows = parse_pm_thermal_rows(
         thermal_text
@@ -578,7 +660,7 @@ def html_pm_summary_section(
     if thermal_rows:
         parts.append("<h3>Thermal</h3>")
         parts.append(
-            "<table class='meta-table'><tbody>"
+            "<div class='table-scroll'><table class='meta-table table-compact'><tbody>"
         )
 
         for label, value in thermal_rows:
@@ -590,7 +672,7 @@ def html_pm_summary_section(
                 + "</td></tr>"
             )
 
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     throttle = parse_pm_throttle_summary(
         throttle_text
@@ -599,10 +681,10 @@ def html_pm_summary_section(
     if throttle:
         parts.append("<h3>Throttling</h3>")
         parts.append(
-            "<table class='meta-table'><tbody><tr><th>"
+            "<div class='table-scroll'><table class='meta-table table-compact'><tbody><tr><th>"
             "Status</th><td>"
             + _escape_html(throttle)
-            + "</td></tr></tbody></table>"
+            + "</td></tr></tbody></table></div>"
         )
 
     parts.append("</section>")
@@ -632,7 +714,7 @@ def html_hdmi_summary_section(
     parts = [
         "<section id='hdmi-summary'>",
         "<h2>HDMI ports</h2>",
-        "<table><thead><tr>"
+        "<div class='table-scroll'><table class='summary-table table-compact'><thead><tr>"
         "<th>Port</th><th>Connector</th><th>Link</th>"
         "<th>Enabled</th><th>Direction</th>"
         "</tr></thead><tbody>",
@@ -653,7 +735,7 @@ def html_hdmi_summary_section(
             + "</td></tr>"
         )
 
-    parts.append("</tbody></table></section>")
+    parts.append("</tbody></table></div></section>")
 
     return "\n".join(parts)
 
@@ -752,7 +834,7 @@ def html_network_summary_section(
         "<h2>Networking</h2>",
         "<p class='muted'>Ethernet and other interfaces "
         f"({len(interfaces)}) — read-only snapshot.</p>",
-        "<table><thead><tr>"
+        "<div class='table-scroll'><table class='summary-table table-compact'><thead><tr>"
         "<th>Port</th><th>Interface</th><th>Type</th>"
         "<th>Link</th><th>Operstate</th><th>MAC</th>"
         "<th>Speed</th><th>Driver</th>"
@@ -789,7 +871,7 @@ def html_network_summary_section(
             + "</td></tr>"
         )
 
-    parts.append("</tbody></table></section>")
+    parts.append("</tbody></table></div></section>")
 
     return "\n".join(parts)
 

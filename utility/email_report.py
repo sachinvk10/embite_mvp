@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import re
+import shutil
 import smtplib
 import ssl
 from datetime import datetime
@@ -25,10 +27,8 @@ from utility.report_html import (
     html_network_summary_section,
     html_pm_summary_section,
     html_usb_inventory_section,
-    summarize_hdmi_list_for_report,
-    summarize_net_action_for_report,
-    summarize_pm_action_for_report,
-    summarize_usb_action_for_report,
+    test_file_display_path,
+    test_file_validation_heading,
 )
 
 
@@ -112,6 +112,10 @@ def build_html_report_document(
         datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     )
     log_name = run_report.get("log_filename", "")
+    log_path = str(
+        run_report.get("log_path", "") or ""
+    ).strip()
+    log_display = log_path or log_name
 
     usb_devices = collect_usb_inventory_from_runs(
         test_runs
@@ -119,8 +123,6 @@ def build_html_report_document(
     usb_inventory_html = html_usb_inventory_section(
         usb_devices
     )
-    has_usb_inventory = bool(usb_devices)
-
     profile_table_html = html_board_profile_table(
         profile
     )
@@ -128,19 +130,18 @@ def build_html_report_document(
     pm_summary_html = html_pm_summary_section(
         test_runs
     )
-    has_pm_section = bool(pm_summary_html)
-
     hdmi_summary_html = html_hdmi_summary_section(
         test_runs
     )
-    has_hdmi_section = bool(hdmi_summary_html)
-
     network_summary_html = html_network_summary_section(
         test_runs
     )
-    has_network_section = bool(network_summary_html)
-
     test_sections = []
+    total_actions = (
+        counts["PASS"]
+        + counts["FAIL"]
+        + counts["BLOCKED"]
+    )
 
     for test_run in test_runs:
         rows = []
@@ -162,35 +163,9 @@ def build_html_report_document(
             else:
                 detail = result.get("error", "")
 
-            usb_summary = summarize_usb_action_for_report(
-                result,
-                has_usb_inventory,
-            )
-            pm_summary = summarize_pm_action_for_report(
-                result,
-                has_pm_section,
-            )
-            hdmi_summary = summarize_hdmi_list_for_report(
-                result,
-                has_hdmi_section,
-            )
-            net_summary = summarize_net_action_for_report(
-                result,
-                has_network_section,
-            )
-
-            if usb_summary is not None:
-                detail_html = usb_summary
-            elif pm_summary is not None:
-                detail_html = pm_summary
-            elif net_summary is not None:
-                detail_html = net_summary
-            elif hdmi_summary is not None:
-                detail_html = hdmi_summary
-            else:
-                detail_html = _escape_html(
-                    str(detail or "")
-                ).replace("\n", "<br>")
+            detail_html = _escape_html(
+                str(detail or "")
+            ).replace("\n", "<br>")
 
             rows.append(
                 "<tr class='"
@@ -212,13 +187,26 @@ def build_html_report_document(
             else "<tr><td colspan='3'>No actions executed.</td></tr>"
         )
 
+        test_file = str(test_run.get("file", ""))
+        section_title = test_file_validation_heading(
+            test_file,
+        )
+        section_path = test_file_display_path(
+            test_file,
+        )
+
         test_sections.append(
             "<section class='test-block'>"
-            "<h3>"
-            + _escape_html(str(test_run.get("file", "")))
+            "<h3 class='validation-heading'>"
+            + _escape_html(section_title)
             + "</h3>"
-            "<table><thead><tr>"
-            "<th>Status</th><th>Action</th><th>Details</th>"
+            "<p class='test-file-path muted'>"
+            + _escape_html(section_path)
+            + "</p>"
+            "<table class='table-full'><thead><tr>"
+            "<th class='col-status'>Status</th>"
+            "<th class='col-action'>Action</th>"
+            "<th>Details</th>"
             "</tr></thead><tbody>"
             + table_rows
             + "</tbody></table></section>"
@@ -275,30 +263,54 @@ def build_html_report_document(
   .banner-unknown {{ background: #eef1f6; color: var(--muted); border: 1px solid var(--border); }}
   .grid {{
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 14px;
-    margin-bottom: 22px;
+    grid-template-columns: repeat(auto-fit, minmax(160px, max-content));
+    gap: 10px;
+    margin-bottom: 18px;
+    justify-content: start;
   }}
   .card {{
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 14px 16px;
+    padding: 10px 12px;
+    max-width: 28rem;
   }}
-  .card .label {{ font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }}
-  .card .value {{ font-size: 1.05rem; margin-top: 4px; word-break: break-word; }}
-  .metrics {{ display: flex; gap: 12px; flex-wrap: wrap; }}
+  .card .label {{ font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }}
+  .card .value {{ font-size: 0.92rem; margin-top: 2px; word-break: break-word; }}
+  .metrics {{
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+    align-items: stretch;
+  }}
   .metric {{
-    flex: 1;
-    min-width: 90px;
+    flex: 0 0 auto;
+    min-width: 76px;
     text-align: center;
-    padding: 12px;
+    padding: 10px 16px;
     border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--card);
   }}
-  .metric strong {{ display: block; font-size: 1.4rem; }}
-  .metric span {{ color: var(--muted); font-size: 0.85rem; }}
+  .metric strong {{ display: block; font-size: 1.35rem; font-weight: 700; line-height: 1.2; }}
+  .metric span {{
+    display: block;
+    margin-top: 2px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }}
+  .metric-pass {{ background: var(--pass-bg); border-color: #9ed9b8; }}
+  .metric-pass strong, .metric-pass span {{ color: var(--pass); }}
+  .metric-fail {{ background: var(--fail-bg); border-color: #f5b4ae; }}
+  .metric-fail strong, .metric-fail span {{ color: var(--fail); }}
+  .metric-blocked {{ background: var(--blocked-bg); border-color: #f5c48a; }}
+  .metric-blocked strong, .metric-blocked span {{ color: var(--blocked); }}
+  .metric-total {{ background: #eef1f6; border-color: var(--border); }}
+  .metric-total strong {{ color: var(--text); }}
+  .metric-total span {{ color: var(--muted); }}
   section {{ margin-top: 26px; }}
   section > h2 {{
     font-size: 1.15rem;
@@ -311,13 +323,38 @@ def build_html_report_document(
     margin: 16px 0 8px;
     color: var(--text);
   }}
-  .profile-table th {{
-    width: 28%;
+  .table-scroll {{
+    display: inline-block;
+    max-width: 100%;
+    overflow-x: auto;
+    vertical-align: top;
+  }}
+  .table-compact {{
+    width: 100%;
+    max-width: 100%;
+    table-layout: auto;
+    font-size: 0.86rem;
+    line-height: 1.4;
+  }}
+  .table-compact th,
+  .table-compact td {{
+    padding: 6px 10px;
+  }}
+  .profile-table th,
+  .meta-table th,
+  .summary-table thead th {{
+    width: 1%;
+    white-space: nowrap;
     font-weight: 600;
     background: #f7f9fc;
     text-transform: none;
     letter-spacing: normal;
-    font-size: 0.9rem;
+    font-size: 0.82rem;
+  }}
+  .profile-table td,
+  .meta-table td,
+  .summary-table td {{
+    word-break: break-word;
   }}
   .muted {{ color: var(--muted); }}
   .usb-device {{
@@ -328,23 +365,27 @@ def build_html_report_document(
     padding: 12px 14px;
   }}
   .usb-device h4 {{ margin: 0 0 10px; font-size: 0.95rem; }}
-  .meta-table th {{
-    width: 34%;
-    font-weight: 600;
-    background: #f7f9fc;
-    text-transform: none;
-    letter-spacing: normal;
-    font-size: 0.85rem;
+  #test-execution .execution-log {{
+    margin: 0 0 18px;
+    font-size: 0.88rem;
+    line-height: 1.5;
   }}
-  .test-block {{ margin-bottom: 20px; }}
-  .test-block h3 {{
-    font-size: 0.95rem;
-    font-weight: 600;
-    margin: 0 0 8px;
-    color: var(--muted);
+  #test-execution .execution-log code {{
+    word-break: break-all;
+  }}
+  .test-block {{ margin-bottom: 24px; }}
+  .validation-heading {{
+    font-size: 1.08rem;
+    font-weight: 700;
+    margin: 0 0 4px;
+    color: var(--text);
+    letter-spacing: 0.01em;
+  }}
+  .test-file-path {{
+    margin: 0 0 10px;
+    font-size: 0.8rem;
   }}
   table {{
-    width: 100%;
     border-collapse: collapse;
     background: var(--card);
     border: 1px solid var(--border);
@@ -352,13 +393,25 @@ def build_html_report_document(
     overflow: hidden;
     font-size: 0.9rem;
   }}
+  table.table-full {{
+    width: 100%;
+  }}
   th, td {{ padding: 10px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }}
   th {{ background: #eef1f6; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }}
   tr:last-child td {{ border-bottom: none; }}
-  tr.status-pass {{ background: #f7fcfa; }}
-  tr.status-fail {{ background: #fff9f8; }}
-  tr.status-blocked {{ background: #fffbf5; }}
-  td.detail {{ max-width: 520px; word-break: break-word; }}
+  tr.status-pass {{ background: #f0faf5; }}
+  tr.status-fail {{ background: #fef3f2; }}
+  tr.status-blocked {{ background: #fff8f0; }}
+  tr.status-pass td:first-child {{ border-left: 3px solid var(--pass); }}
+  tr.status-fail td:first-child {{ border-left: 3px solid var(--fail); }}
+  tr.status-blocked td:first-child {{ border-left: 3px solid var(--blocked); }}
+  td.detail {{
+    word-break: break-word;
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }}
+  .table-full .col-status {{ width: 1%; white-space: nowrap; }}
+  .table-full .col-action {{ width: 1%; white-space: nowrap; }}
   code {{ font-family: ui-monospace, monospace; font-size: 0.86em; }}
   .pill {{
     display: inline-block;
@@ -393,9 +446,10 @@ def build_html_report_document(
   <div class="card"><div class="label">Run log</div><div class="value">{_escape_html(log_name or "—")}</div></div>
 </div>
 <div class="metrics">
-  <div class="metric"><strong>{counts["PASS"]}</strong><span>PASS</span></div>
-  <div class="metric"><strong>{counts["FAIL"]}</strong><span>FAIL</span></div>
-  <div class="metric"><strong>{counts["BLOCKED"]}</strong><span>BLOCKED</span></div>
+  <div class="metric metric-pass"><strong>{counts["PASS"]}</strong><span>Pass</span></div>
+  <div class="metric metric-fail"><strong>{counts["FAIL"]}</strong><span>Fail</span></div>
+  <div class="metric metric-blocked"><strong>{counts["BLOCKED"]}</strong><span>Blocked</span></div>
+  <div class="metric metric-total"><strong>{total_actions}</strong><span>Total</span></div>
 </div>
 <section>
   <h2>DUT board profile</h2>
@@ -405,8 +459,9 @@ def build_html_report_document(
 {hdmi_summary_html}
 {network_summary_html}
 {pm_summary_html}
-<section>
+<section id="test-execution">
   <h2>Test execution</h2>
+  <p class="execution-log"><strong>Run log:</strong> <code>{_escape_html(log_display or "—")}</code></p>
   {tests_html}
 </section>
 <footer>Generated {_escape_html(generated)} · EmbITE MVP</footer>
@@ -415,32 +470,279 @@ def build_html_report_document(
 </html>"""
 
 
+_WINDOWS_SKIP_USER_DIRS = {
+    "public",
+    "default",
+    "default user",
+    "all users",
+    "defaultaccount",
+}
+
+
+def publish_html_to_windows(
+    html_path: Path,
+) -> str | None:
+    """
+    Copy the report to ``C:\\Users\\<you>\\EmbITE_latest_report.html``.
+
+    Makes the file easy to open from Windows Explorer when EmbITE
+    runs under WSL (UNC ``\\\\wsl$\\`` paths often break ``cmd start``).
+    """
+
+    source = Path(html_path)
+
+    if not source.is_file():
+        return None
+
+    users_root = Path("/mnt/c/Users")
+
+    if not users_root.is_dir():
+        return None
+
+    folder_name = os.environ.get(
+        "EMBITE_WINDOWS_USER",
+        "",
+    ).strip()
+
+    if not folder_name:
+        linux_user = os.environ.get(
+            "USER",
+            "",
+        ).strip()
+        candidate = users_root / linux_user
+
+        if linux_user and candidate.is_dir():
+            folder_name = linux_user
+        else:
+            for entry in sorted(users_root.iterdir()):
+                if not entry.is_dir():
+                    continue
+
+                if entry.name.lower() in _WINDOWS_SKIP_USER_DIRS:
+                    continue
+
+                folder_name = entry.name
+                break
+
+    if not folder_name:
+        return None
+
+    profile_dir = users_root / folder_name
+    destination = profile_dir / "EmbITE_latest_report.html"
+
+    extra_destinations = [
+        destination,
+        profile_dir / "Desktop" / "EmbITE_latest_report.html",
+    ]
+
+    written: Path | None = None
+
+    for dest in extra_destinations:
+        dest.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+        shutil.copy2(
+            source,
+            dest,
+        )
+        written = dest
+
+    if written is None:
+        return None
+
+    win_profile = f"C:\\Users\\{folder_name}"
+    report_win = f"{win_profile}\\EmbITE_latest_report.html"
+
+    launcher = profile_dir / "EmbITE_open_report.bat"
+    launcher.write_text(
+        "@echo off\r\n"
+        f'set "REPORT={report_win}"\r\n'
+        'if not exist "%REPORT%" (\r\n'
+        '  echo Report not found: %REPORT%\r\n'
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        'powershell -NoProfile -Command "Start-Process -FilePath \'%REPORT%\'"\r\n',
+        encoding="utf-8",
+    )
+
+    desktop_launcher = profile_dir / "Desktop" / "EmbITE_open_report.bat"
+    if desktop_launcher.parent.is_dir():
+        shutil.copy2(
+            launcher,
+            desktop_launcher,
+        )
+
+    return str(destination)
+
+
+def _export_suite_slug(
+    run_report: dict[str, Any],
+) -> str:
+    label = str(
+        run_report.get(
+            "tests_selection_label",
+            "",
+        )
+    )
+
+    match = re.search(
+        r"suite\(s\):\s*([^\n,]+)",
+        label,
+        flags=re.IGNORECASE,
+    )
+
+    if match:
+        slug = match.group(1).strip().lower()
+        slug = re.sub(
+            r"[^\w]+",
+            "_",
+            slug,
+        ).strip("_")
+        if slug:
+            return slug
+
+    return "run"
+
+
 def write_html_report_file(
     run_report: dict[str, Any],
     log_path: Path,
+    *,
+    project_root: Path | None = None,
 ) -> Path:
     """
     Write ``&lt;run_log_basename&gt;.html`` next to the run log.
 
+    Also copies the same document to ``report/export/`` and
+    ``report/embite_latest.html`` under ``project_root`` when given.
+    Those paths are outside ``report/runs/`` (which is gitignored) so IDEs
+    and browsers can open or download them reliably.
+
     Returns:
-        Path to the HTML file.
+        Path to the per-run HTML file under ``report/runs/``.
     """
 
     html_path = Path(log_path).with_suffix(".html")
 
     if "generated_at" not in run_report:
-        run_report = dict(run_report)
         run_report["generated_at"] = datetime.now().strftime(
             "%Y-%m-%d %H:%M:%S"
         )
 
-    run_report = dict(run_report)
     run_report["log_filename"] = Path(log_path).name
+    run_report["log_path"] = str(
+        Path(log_path).resolve(),
+    )
+
+    html_content = build_html_report_document(
+        run_report
+    )
 
     html_path.write_text(
-        build_html_report_document(run_report),
+        html_content,
         encoding="utf-8",
     )
+
+    export_directory = html_path.parent.parent / "export"
+    export_directory.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    host = str(
+        run_report.get(
+            "connection_host",
+            "dut",
+        )
+    ).replace(
+        ".",
+        "_",
+    )
+
+    stamp = datetime.now().strftime(
+        "%Y-%m-%d_%H%M%S",
+    )
+
+    suite_slug = _export_suite_slug(run_report)
+
+    export_paths = [
+        export_directory
+        / f"{suite_slug}_latest.html",
+        export_directory
+        / f"{suite_slug}_{host}_latest.html",
+        export_directory / f"embite_report_{stamp}.html",
+    ]
+
+    if suite_slug == "validation":
+        export_paths.append(
+            export_directory / "validation_latest.html",
+        )
+        export_paths.append(
+            export_directory
+            / f"validation_{host}_latest.html",
+        )
+
+    report_directory = None
+
+    if project_root is not None:
+        report_directory = Path(project_root) / "report"
+        report_directory.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+        export_paths.append(
+            report_directory / "embite_latest.html",
+        )
+
+    seen: set[Path] = set()
+
+    for export_path in export_paths:
+        resolved = export_path.resolve()
+
+        if resolved in seen:
+            continue
+
+        seen.add(resolved)
+        export_path.write_text(
+            html_content,
+            encoding="utf-8",
+        )
+
+    primary_download = (
+        report_directory / "embite_latest.html"
+    ).resolve()
+
+    if report_directory is None:
+        primary_download = (
+            export_directory
+            / f"{suite_slug}_latest.html"
+        ).resolve()
+
+    suite_download = (
+        export_directory / f"{suite_slug}_latest.html"
+    ).resolve()
+
+    run_report["html_download_path"] = str(
+        primary_download,
+    )
+    run_report["html_suite_download_path"] = str(
+        suite_download,
+    )
+    run_report["html_export_directory"] = str(
+        export_directory.resolve(),
+    )
+
+    if project_root is not None:
+        windows_copy = publish_html_to_windows(
+            primary_download,
+        )
+
+        if windows_copy:
+            run_report[
+                "html_windows_path"
+            ] = windows_copy
 
     return html_path
 
@@ -476,6 +778,7 @@ def build_report_bodies(run_report: dict[str, Any]) -> tuple[str, str]:
         f"  PASS    : {counts['PASS']}",
         f"  FAIL    : {counts['FAIL']}",
         f"  BLOCKED : {counts['BLOCKED']}",
+        f"  TOTAL   : {counts['PASS'] + counts['FAIL'] + counts['BLOCKED']}",
         "",
         "DUT board profile",
         "-----------------",
@@ -486,13 +789,31 @@ def build_report_bodies(run_report: dict[str, Any]) -> tuple[str, str]:
     else:
         text_lines.append("  (not collected)")
 
+    log_path_text = str(
+        run_report.get("log_path", "") or ""
+    ).strip()
+    log_name_text = str(
+        run_report.get("log_filename", "") or ""
+    ).strip()
+
     text_lines.append("")
     text_lines.append("Test execution details")
     text_lines.append("----------------------")
 
+    if log_path_text:
+        text_lines.append(f"Run log: {log_path_text}")
+    elif log_name_text:
+        text_lines.append(f"Run log: {log_name_text}")
+
     for test_run in test_runs:
+        test_file = str(test_run.get("file", ""))
         text_lines.append("")
-        text_lines.append(f"Test file: {test_run.get('file', '')}")
+        text_lines.append(
+            test_file_validation_heading(test_file)
+        )
+        text_lines.append(
+            f"  ({test_file_display_path(test_file)})"
+        )
 
         for result in test_run.get("results", []):
             action = result.get(

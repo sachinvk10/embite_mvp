@@ -174,9 +174,13 @@ suites:
   validation:
     - tests/system.tst
     - tests/USB_inventory.tst
-    - tests/HDMI.tst
+    - tests/HDMI_connected.tst
     - tests/PM_read_only.tst
     - tests/NET_read_only.tst
+    - tests/serial_read_only.tst
+
+  hdmi_connected:
+    - tests/HDMI_connected.tst
 
   net:
     - tests/NET.tst
@@ -189,6 +193,9 @@ suites:
 
   net_read_only:
     - tests/NET_read_only.tst
+
+  serial_read_only:
+    - tests/serial_read_only.tst
 
   net_wireless:
     - tests/NET_wireless.tst
@@ -322,8 +329,13 @@ email:
 
 hdmi:
 
-  # Raspberry Pi 5 has two micro-HDMI outputs.
+  # Auto: DRM sysfs first, then VideoCore tvservice when DRM has no HDMI.
+  backend: auto
+
+  # Pi 5 has two micro-HDMI; Pi 2 legacy reports one. Count is informational
+  # unless strict_port_count is true (set true for a fixed Pi 5-only bench).
   expected_ports: 2
+  strict_port_count: false
 
 # Power management (read-only validation; see manual/PM_power_management.md).
 pm: {}

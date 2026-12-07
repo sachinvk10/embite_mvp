@@ -1,6 +1,24 @@
 # EmbITE HDMI DSL
 
-EmbITE discovers HDMI connectors on any Linux DUT through DRM sysfs (`/sys/class/drm`). Board-specific connector names are mapped to EmbITE **PORT** numbers at runtime.
+EmbITE discovers HDMI on any Linux DUT using **`hdmi.backend: auto`** (default):
+
+1. **DRM sysfs** — `/sys/class/drm` HDMI connectors (Pi 5, RK3588, modern kernels).
+2. **Legacy tvservice** — when auto mode finds zero DRM HDMI ports (e.g. Pi 2 / wheezy).
+
+Board-specific connector names are mapped to EmbITE **PORT** numbers at runtime. `HDMI_LIST` / `HDMI_DETECT` output includes **`Backend: drm_sysfs`** or **`legacy_tvservice`** per port.
+
+Force a single path in `project.yaml` when needed: `hdmi.backend: drm` or `legacy`.
+
+### Legacy VideoCore (`legacy_tvservice`)
+
+On older Pi OS there is often **no** DRM HDMI connector. EmbITE uses:
+
+- `tvservice -s` — link state and active timing (e.g. `640x480 @ 60Hz`)
+- `tvservice -d` — EDID dump (used by `HDMI_EDID`)
+- `tvservice -m CEA` — mode list (`HDMI_MODES`)
+- `vcgencmd display_power` — panel power
+
+One logical port **PORT1** (`HDMI-legacy`) is reported. No manual backend switch is required when `backend: auto`.
 
 ## Workflow
 
@@ -62,14 +80,19 @@ HDMI_CURRENT_MODE
 
 ## Project configuration
 
-Optional port count check in `project.yaml`:
-
 ```yaml
 hdmi:
-  expected_ports: 2
+  backend: auto          # auto | drm | legacy
+  expected_ports: 2      # optional; informational unless strict
+  strict_port_count: true  # fail HDMI_DETECT when count != expected_ports
 ```
 
-If `expected_ports` is set, `HDMI_DETECT` fails when the discovered count does not match.
+When `strict_port_count` is **false** (default), EmbITE accepts whatever the DUT exposes (one legacy port on Pi 2, two DRM ports on Pi 5) without env overrides.
+
+Environment overrides:
+
+- `EMBITE_HDMI_EXPECTED_PORTS=<n>` — set expected count; `skip` / `any` clears expected count and disables strict check.
+- `EMBITE_HDMI_STRICT_PORTS=0|1` — force strict port count off or on.
 
 Add the test file to the project test list:
 

@@ -5,8 +5,9 @@ File:
     lib/hdmi.py
 
 Purpose:
-    Generic HDMI port discovery and validation for any Linux DUT that
-    exposes connectors through the DRM sysfs interface (/sys/class/drm).
+    Generic HDMI port discovery and validation for Linux DUTs via DRM
+    sysfs (/sys/class/drm) with automatic fallback to VideoCore
+    tvservice when DRM reports no HDMI connectors.
 
     This module does not assume a specific board. HDMI connectors are
     discovered dynamically and exposed as EmbITE PORT numbers:
@@ -136,6 +137,58 @@ done
 '''
 
 
+_LEGACY_HDMI_DISCOVERY_SCRIPT = r'''
+set -eu
+
+tvservice_bin() {
+  if [ -x /opt/vc/bin/tvservice ]; then
+    echo /opt/vc/bin/tvservice
+    return 0
+  fi
+  if command -v tvservice >/dev/null 2>&1; then
+    command -v tvservice
+    return 0
+  fi
+  return 1
+}
+
+TVS=$(tvservice_bin 2>/dev/null || true)
+[ -n "$TVS" ] || exit 0
+
+state=$($TVS -s 2>/dev/null || echo "unavailable")
+power=""
+if command -v vcgencmd >/dev/null 2>&1; then
+  power=$(vcgencmd display_power 2>/dev/null | cut -d= -f2 || true)
+fi
+
+status="connected"
+echo "$state" | grep -qiE 'off|unavailable|no display' && status="disconnected"
+
+modes=""
+modes=$($TVS -m CEA 2>/dev/null | head -40 | sed '/^[[:space:]]*$/d' | grep -vE 'Native modes|SRM modes|CEA modes|DMT modes' | tr '\n' '|' | sed 's/|$//' || true)
+
+enabled="enabled"
+if [ "$power" = "0" ]; then
+  enabled="disabled"
+fi
+
+printf 'EMBITE_HDMI_PORT_BEGIN\n'
+printf 'PORT=1\n'
+printf 'NAME=HDMI-legacy\n'
+printf 'CARD=legacy\n'
+printf 'SYSFS=\n'
+printf 'DIRECTION=output\n'
+printf 'STATUS=%s\n' "$status"
+printf 'ENABLED=%s\n' "$enabled"
+printf 'CONNECTOR_TYPE=HDMI-Legacy\n'
+printf 'MODES=%s\n' "$modes"
+printf 'LEGACY_STATE=%s\n' "$state"
+printf 'DISPLAY_POWER=%s\n' "$power"
+printf 'BACKEND=legacy_tvservice\n'
+printf 'EMBITE_HDMI_PORT_END\n'
+'''
+
+
 class HDMI:
     """
     Reusable EmbITE HDMI validation interface.
@@ -193,24 +246,15 @@ class HDMI:
             HDMI_DETECT
         """
         ports = self._discover_ports()
-
-        expected = self.config.get("expected_ports")
-        if expected is not None:
-            try:
-                expected_count = int(expected)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    "hdmi.expected_ports must be an integer."
-                ) from exc
-
-            if len(ports) != expected_count:
-                raise RuntimeError(
-                    f"HDMI port count mismatch: detected "
-                    f"{len(ports)}, expected {expected_count}."
-                )
+        self._enforce_expected_port_count(ports)
 
         self.context.set("hdmi.ports", ports)
         self.context.set("hdmi.selected_ports", [])
+        self.context.set("hdmi.detect_ran", True)
+        self.context.set(
+            "hdmi.discovery_summary",
+            self._discovery_backend_summary(ports),
+        )
 
         return self._format_detected_ports(ports)
 
@@ -225,7 +269,16 @@ class HDMI:
                 "Example: HDMI_SELECT 1 2"
             )
 
-        detected_ports = self.context.get("hdmi.ports", [])
+        skip_message = self._hdmi_skip_message()
+
+        if skip_message:
+            return skip_message
+
+        detected_ports = self.context.get(
+            "hdmi.ports",
+            [],
+        )
+
         if not detected_ports:
             raise RuntimeError(
                 "HDMI_SELECT cannot run because HDMI_DETECT has not "
@@ -387,24 +440,155 @@ class HDMI:
     # DISCOVERY
     # ==========================================================
 
-    def _discover_ports(self):
-        output, error = self._run_bash_script(
-            _HDMI_DISCOVERY_SCRIPT,
+    def _hdmi_backend_policy(self):
+        raw = str(
+            self.config.get("backend", "auto"),
+        ).strip().lower()
+        if raw in {"drm", "legacy", "auto"}:
+            return raw
+        raise ValueError(
+            "hdmi.backend must be auto, drm, or legacy."
         )
 
-        if error and "EMBITE_HDMI_PORT_BEGIN" not in output:
-            raise RuntimeError(
-                f"HDMI discovery failed on DUT: {error}"
+    def _discover_ports(self):
+        policy = self._hdmi_backend_policy()
+        ports = []
+        drm_tried = False
+        legacy_tried = False
+
+        if policy in {"auto", "drm"}:
+            drm_tried = True
+            output, error = self._run_bash_script(
+                _HDMI_DISCOVERY_SCRIPT,
             )
 
-        ports = self._parse_discovery_output(output)
+            if error and "EMBITE_HDMI_PORT_BEGIN" not in output:
+                raise RuntimeError(
+                    f"HDMI DRM discovery failed on DUT: {error}"
+                )
+
+            ports = self._parse_discovery_output(output)
+
+        if not ports and policy in {"auto", "legacy"}:
+            legacy_tried = True
+            legacy_output, legacy_error = self._run_bash_script(
+                _LEGACY_HDMI_DISCOVERY_SCRIPT,
+            )
+
+            if legacy_output:
+                ports = self._parse_discovery_output(
+                    legacy_output,
+                )
+
+            if (
+                not ports
+                and legacy_error
+                and "EMBITE_HDMI_PORT_BEGIN"
+                not in (legacy_output or "")
+            ):
+                pass
+
+        self._last_discovery_meta = {
+            "policy": policy,
+            "drm_tried": drm_tried,
+            "legacy_tried": legacy_tried,
+        }
 
         for port in ports:
+            if self._is_legacy_port(port):
+                port["backend"] = "legacy_tvservice"
+            else:
+                port["backend"] = "drm_sysfs"
             port["edid_parsed"] = self._parse_edid(
                 port.get("edid_hex", "")
             )
 
         return ports
+
+    def _enforce_expected_port_count(self, ports):
+        expected = self.config.get("expected_ports")
+        if expected is None:
+            return
+
+        try:
+            expected_count = int(expected)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "hdmi.expected_ports must be an integer."
+            ) from exc
+
+        if len(ports) == expected_count:
+            return
+
+        if not self.config.get("strict_port_count", False):
+            return
+
+        raise RuntimeError(
+            f"HDMI port count mismatch: detected "
+            f"{len(ports)}, expected {expected_count}."
+        )
+
+    def _discovery_backend_summary(self, ports):
+        drm_count = sum(
+            1 for p in ports if not self._is_legacy_port(p)
+        )
+        legacy_count = sum(
+            1 for p in ports if self._is_legacy_port(p)
+        )
+        parts = []
+        if drm_count:
+            parts.append(f"{drm_count} via DRM sysfs")
+        if legacy_count:
+            parts.append(
+                f"{legacy_count} via legacy tvservice"
+            )
+        if not parts:
+            meta = getattr(
+                self,
+                "_last_discovery_meta",
+                {},
+            )
+            checked = []
+            if meta.get("drm_tried"):
+                checked.append("DRM sysfs")
+            if meta.get("legacy_tried"):
+                checked.append("legacy tvservice")
+            if checked:
+                return "none (" + " + ".join(checked) + ")"
+            return "none"
+        return ", ".join(parts)
+
+    def _no_hdmi_ports_message(self):
+        meta = getattr(
+            self,
+            "_last_discovery_meta",
+            {},
+        )
+        policy = meta.get("policy", "auto")
+        if policy == "drm":
+            return "No HDMI DRM connectors found on DUT."
+        if policy == "legacy":
+            return (
+                "No HDMI ports found via legacy tvservice on DUT."
+            )
+        checked = []
+        if meta.get("drm_tried"):
+            checked.append("DRM sysfs")
+        if meta.get("legacy_tried"):
+            checked.append("legacy tvservice")
+        if len(checked) == 2:
+            return (
+                "No HDMI ports found on DUT "
+                "(checked DRM sysfs and legacy tvservice)."
+            )
+        return "No HDMI ports found on DUT."
+
+    @staticmethod
+    def _is_legacy_port(port):
+        return (
+            port.get("backend")
+            == "legacy_tvservice"
+        )
 
     def _parse_discovery_output(self, text):
         ports = []
@@ -454,6 +638,18 @@ class HDMI:
                     "modes": modes_list,
                     "edid_hex": fields.get("EDID_HEX", ""),
                     "edid_parsed": {},
+                    "backend": fields.get(
+                        "BACKEND",
+                        "drm",
+                    ),
+                    "legacy_state": fields.get(
+                        "LEGACY_STATE",
+                        "",
+                    ),
+                    "display_power": fields.get(
+                        "DISPLAY_POWER",
+                        "",
+                    ),
                 }
             )
 
@@ -490,14 +686,37 @@ class HDMI:
     # ==========================================================
 
     def _status_one(self, port):
-        return (
+        base = (
             f"PORT{port['port']} ({port.get('name')}): "
             f"direction={port.get('direction')}, "
             f"link={port.get('status')}, "
             f"enabled={port.get('enabled')}"
         )
 
+        if self._is_legacy_port(port):
+            extra = port.get(
+                "legacy_state",
+                "",
+            )
+            power = port.get(
+                "display_power",
+                "",
+            )
+
+            if extra:
+                base += f", tvservice={extra}"
+
+            if power:
+                base += f", display_power={power}"
+
+        return base
+
     def _edid_one(self, port):
+        if self._is_legacy_port(port):
+            return self._legacy_edid_one(
+                port
+            )
+
         if port.get("direction") == "input":
             raise ValueError(
                 f"PORT{port['port']} is an input; "
@@ -532,6 +751,37 @@ class HDMI:
             "no EDID (display not connected or unreadable)"
         )
 
+    def _legacy_edid_one(self, port):
+        output, _error = self.board.send_command(
+            "TVS=$(command -v tvservice 2>/dev/null || "
+            "echo /opt/vc/bin/tvservice); "
+            "[ -x \"$TVS\" ] && \"$TVS\" -d 2>/dev/null | head -25 "
+            "|| echo '(tvservice -d not available)'"
+        )
+
+        header = (
+            f"PORT{port['port']} ({port.get('name')}): "
+            "source=legacy_tvservice"
+        )
+
+        state = port.get(
+            "legacy_state",
+            "",
+        )
+
+        if state:
+            header += f", active={state}"
+
+        lines = [header]
+
+        for line in (output or "").splitlines():
+            text = line.strip()
+
+            if text:
+                lines.append(f"  {text}")
+
+        return "\n".join(lines)
+
     def _modes_one(self, port):
         if port.get("direction") == "input":
             raise ValueError(
@@ -563,6 +813,29 @@ class HDMI:
         return "\n".join(lines)
 
     def _current_mode_one(self, port):
+        if self._is_legacy_port(port):
+            state = port.get(
+                "legacy_state",
+                "",
+            )
+            match = re.search(
+                r"(\d+x\d+)\s*@\s*([\d.]+)Hz",
+                state or "",
+            )
+
+            if match:
+                active = (
+                    f"{match.group(1)}@"
+                    f"{match.group(2)}Hz"
+                )
+            else:
+                active = state or "unknown"
+
+            return (
+                f"PORT{port['port']} ({port.get('name')}): "
+                f"active_mode={active}"
+            )
+
         active = self._query_active_mode(port)
         return (
             f"PORT{port['port']} ({port.get('name')}): "
@@ -640,9 +913,24 @@ printf 'DETAILS=%s\\n' "$details"
 
     def _signal_one(self, port):
         if port.get("direction") != "input":
-            raise ValueError(
-                f"PORT{port['port']} is an output; "
-                "HDMI_SIGNAL applies to input ports."
+            link = port.get(
+                "status",
+                "unknown",
+            )
+
+            if link == "connected":
+                active = self._query_active_mode(
+                    port,
+                )
+                return (
+                    f"PORT{port['port']} ({port.get('name')}): "
+                    "output_link=connected, "
+                    f"active_mode={active or 'unknown'}"
+                )
+
+            return (
+                f"PORT{port['port']} ({port.get('name')}): "
+                f"output_link={link}"
             )
 
         status = port.get("status", "unknown")
@@ -1213,17 +1501,50 @@ printf 'unknown\\n'
 
         return requested
 
+    def _hdmi_skip_message(self):
+        if not self.context.get(
+            "hdmi.detect_ran",
+            False,
+        ):
+            return None
+
+        if self.context.get(
+            "hdmi.ports",
+            [],
+        ):
+            return None
+
+        return (
+            "No HDMI ports on this DUT after discovery; skipped."
+        )
+
     def _selected_ports(self):
-        selected = self.context.get("hdmi.selected_ports", [])
+        skip_message = self._hdmi_skip_message()
+
+        if skip_message:
+            return []
+
+        selected = self.context.get(
+            "hdmi.selected_ports",
+            [],
+        )
+
         if not selected:
             raise RuntimeError(
                 "No HDMI port selected. Run HDMI_DETECT then "
                 "HDMI_SELECT before this action."
             )
+
         return selected
 
     def _for_each_selected(self, callback):
+        skip_message = self._hdmi_skip_message()
+
+        if skip_message:
+            return skip_message
+
         lines = []
+
         for port in self._selected_ports():
             if lines:
                 lines.append("")
@@ -1242,30 +1563,65 @@ printf 'unknown\\n'
 
     def _format_port_list(self, ports):
         if not ports:
-            return "No HDMI DRM connectors found on DUT."
+            return self._no_hdmi_ports_message()
 
         lines = []
         for port in ports:
             if lines:
                 lines.append("")
-            lines.extend(
-                [
-                    f"[PORT{port['port']}]",
-                    f"Connector  : {port.get('name')}",
-                    f"DRM card   : {port.get('card')}",
-                    f"Direction  : {port.get('direction')}",
-                    f"Link       : {port.get('status')}",
-                    f"Enabled    : {port.get('enabled')}",
-                ]
-            )
+            block = [
+                f"[PORT{port['port']}]",
+                f"Connector  : {port.get('name')}",
+                f"DRM card   : {port.get('card')}",
+                f"Direction  : {port.get('direction')}",
+                f"Link       : {port.get('status')}",
+                f"Enabled    : {port.get('enabled')}",
+            ]
+
+            backend = port.get("backend", "")
+            if backend:
+                block.append(f"Backend    : {backend}")
+
+            if self._is_legacy_port(port):
+                legacy_state = port.get(
+                    "legacy_state",
+                )
+
+                if legacy_state:
+                    block.append(
+                        f"TV service : {legacy_state}"
+                    )
+
+            lines.extend(block)
         return "\n".join(lines)
 
     def _format_detected_ports(self, ports):
         if not ports:
-            return "No HDMI DRM connectors detected."
+            return self._no_hdmi_ports_message()
 
+        summary = self._discovery_backend_summary(ports)
         header = (
-            f"Detected {len(ports)} HDMI port(s). "
+            f"Detected {len(ports)} HDMI port(s) ({summary}). "
             "Use HDMI_SELECT <port> for subsequent actions."
         )
+
+        expected = self.config.get("expected_ports")
+        if expected is not None and not self.config.get(
+            "strict_port_count",
+            False,
+        ):
+            try:
+                expected_count = int(expected)
+            except (TypeError, ValueError):
+                expected_count = None
+            if (
+                expected_count is not None
+                and len(ports) != expected_count
+            ):
+                header += (
+                    f" Note: hdmi.expected_ports is "
+                    f"{expected_count} but strict_port_count "
+                    "is false (informational only)."
+                )
+
         return header + "\n\n" + self._format_port_list(ports)

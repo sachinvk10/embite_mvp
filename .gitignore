@@ -14,9 +14,13 @@ venv/
 .coverage
 htmlcov/
 
-# Reports and logs
+# Reports and logs (generated at run time; see report/export/README.txt)
 reports/
 **/report/runs/
+**/report/embite_latest.html
+**/report/index.html
+**/report/export/*.html
+!**/report/export/README.txt
 *.log
 
 # IDE

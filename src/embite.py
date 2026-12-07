@@ -138,12 +138,15 @@ Example USB.tst:
 import argparse
 import getpass
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from board_actions.board_actions import BoardActions
 from lib.hdmi import HDMI
 from lib.network import NetworkValidation
+from lib.serial import SerialValidation
 from lib.pm import PowerManagement
 from lib.storage import Storage
 from lib.usb import USB
@@ -161,6 +164,155 @@ from utility.test_selection import (
     format_suite_help,
     resolve_test_files,
 )
+
+
+def open_html_report_file(
+    html_path: str,
+    *,
+    windows_copy: str | None = None,
+) -> None:
+    """
+    Open the HTML report in the default browser.
+
+    On WSL, ``cmd start`` with UNC paths often fails — prefer
+    ``windows_copy`` under C:\\Users\\... when provided.
+    """
+
+    if os.environ.get(
+        "EMBITE_OPEN_HTML_REPORT",
+        "1",
+    ).strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return
+
+    targets: list[Path] = []
+
+    if windows_copy:
+        win_file = Path(windows_copy)
+        if win_file.is_file():
+            targets.append(win_file)
+
+    path = Path(html_path)
+    if path.is_file():
+        targets.append(path.resolve())
+
+    if not targets:
+        return
+
+    open_target = targets[0]
+    resolved = str(open_target)
+
+    try:
+        if os.environ.get("WSL_DISTRO_NAME"):
+            if str(open_target).startswith("/mnt/c/"):
+                win_path = resolved.replace(
+                    "/mnt/c/",
+                    "C:\\",
+                ).replace(
+                    "/",
+                    "\\",
+                )
+            else:
+                win_path = subprocess.check_output(
+                    [
+                        "wslpath",
+                        "-w",
+                        resolved,
+                    ],
+                    text=True,
+                ).strip()
+
+            subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-Command",
+                    f"Start-Process -FilePath '{win_path}'",
+                ],
+                check=False,
+            )
+            return
+
+        if sys.platform == "darwin":
+            subprocess.run(
+                ["open", resolved],
+                check=False,
+            )
+            return
+
+        if sys.platform == "win32":
+            os.startfile(resolved)
+            return
+
+        subprocess.run(
+            ["xdg-open", resolved],
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def start_local_report_http_server(
+    report_file: Path,
+    *,
+    port: int | None = None,
+) -> str | None:
+    """
+    Serve ``embite_latest.html`` on http://localhost:PORT/ so Windows
+    can open the report when file associations fail.
+    """
+
+    if os.environ.get(
+        "EMBITE_REPORT_HTTP",
+        "1",
+    ).strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return None
+
+    if not report_file.is_file():
+        return None
+
+    report_dir = report_file.parent.resolve()
+    port_value = port
+
+    if port_value is None:
+        port_value = int(
+            os.environ.get(
+                "EMBITE_REPORT_HTTP_PORT",
+                "8765",
+            )
+        )
+
+    index_path = report_dir / "index.html"
+    shutil.copy2(
+        report_file,
+        index_path,
+    )
+
+    subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "http.server",
+            str(port_value),
+            "--bind",
+            "0.0.0.0",
+        ],
+        cwd=str(report_dir),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+    return f"http://localhost:{port_value}/index.html"
 
 
 def parse_cli(argument_list):
@@ -301,6 +453,44 @@ def main():
         or {}
     )
 
+    dut_host_override = os.environ.get(
+        "EMBITE_DUT_HOST",
+        "",
+    ).strip()
+
+    dut_user_override = os.environ.get(
+        "EMBITE_DUT_USERNAME",
+        "",
+    ).strip()
+
+    if dut_host_override or dut_user_override:
+
+        dut_config = dict(
+            dut_config
+        )
+
+        connection_override = dict(
+            dut_config.get(
+                "connection",
+                {},
+            )
+            or {}
+        )
+
+        if dut_host_override:
+            connection_override[
+                "host"
+            ] = dut_host_override
+
+        if dut_user_override:
+            connection_override[
+                "username"
+            ] = dut_user_override
+
+        dut_config[
+            "connection"
+        ] = connection_override
+
     # ----------------------------------------------------------
     # Test files
     #
@@ -362,6 +552,67 @@ def main():
         or {}
     )
 
+    hdmi_ports_override = os.environ.get(
+        "EMBITE_HDMI_EXPECTED_PORTS",
+        "",
+    ).strip().lower()
+
+    if hdmi_ports_override in {
+        "skip",
+        "any",
+        "none",
+        "off",
+    }:
+        hdmi_config = dict(
+            hdmi_config
+        )
+        hdmi_config.pop(
+            "expected_ports",
+            None,
+        )
+        hdmi_config[
+            "strict_port_count"
+        ] = False
+    elif hdmi_ports_override.isdigit():
+        hdmi_config = dict(
+            hdmi_config
+        )
+        hdmi_config[
+            "expected_ports"
+        ] = int(
+            hdmi_ports_override
+        )
+
+    hdmi_strict_override = os.environ.get(
+        "EMBITE_HDMI_STRICT_PORTS",
+        "",
+    ).strip().lower()
+
+    if hdmi_strict_override in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        hdmi_config = dict(
+            hdmi_config
+        )
+        hdmi_config[
+            "strict_port_count"
+        ] = False
+    elif hdmi_strict_override in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        hdmi_config = dict(
+            hdmi_config
+        )
+        hdmi_config[
+            "strict_port_count"
+        ] = True
+
     pm_config = (
         config.get(
             "pm",
@@ -377,6 +628,27 @@ def main():
         )
         or {}
     )
+
+    serial_config = (
+        config.get(
+            "serial",
+            {},
+        )
+        or {}
+    )
+
+    host_serial_override = os.environ.get(
+        "EMBITE_HOST_SERIAL_PORT",
+        "",
+    ).strip()
+
+    if host_serial_override:
+        serial_config = dict(
+            serial_config,
+        )
+        serial_config[
+            "host_port"
+        ] = host_serial_override
 
     # Use configured project name.
     #
@@ -736,6 +1008,12 @@ def main():
             network_config=network_config,
         )
 
+        serial = SerialValidation(
+            board_actions=board,
+            runtime_context=runtime_context,
+            serial_config=serial_config,
+        )
+
         # ======================================================
         # REGISTER USB DSL APIs
         # ======================================================
@@ -1044,6 +1322,35 @@ def main():
         )
 
         # ======================================================
+        # SERIAL / UART DSL (read-only)
+        # ======================================================
+
+        action_registry.register(
+            "SERIAL_CAPABILITIES",
+            serial.capabilities,
+        )
+
+        action_registry.register(
+            "SERIAL_LIST",
+            serial.list_ports,
+        )
+
+        action_registry.register(
+            "SERIAL_DETECT",
+            serial.detect_ports,
+        )
+
+        action_registry.register(
+            "SERIAL_SELECT",
+            serial.select_ports,
+        )
+
+        action_registry.register(
+            "SERIAL_STATUS",
+            serial.status,
+        )
+
+        # ======================================================
         # DSL PARSER AND EXECUTOR
         # ======================================================
 
@@ -1262,12 +1569,93 @@ def main():
                 html_report_path = write_html_report_file(
                     run_report,
                     Path(log_path_for_email),
+                    project_root=project_path,
+                )
+
+                download_path = run_report.get(
+                    "html_download_path",
                 )
 
                 print(
-                    f"HTML report: {html_report_path}",
+                    "HTML per-run file (gitignored): "
+                    f"{Path(html_report_path).resolve()}",
                     file=sys.stdout,
                 )
+
+                suite_download = run_report.get(
+                    "html_suite_download_path",
+                )
+                windows_copy = run_report.get(
+                    "html_windows_path",
+                )
+
+                if windows_copy:
+                    print(
+                        "HTML report (Windows — double-click): "
+                        f"{windows_copy}",
+                        file=sys.stdout,
+                    )
+                    print(
+                        "Or run: "
+                        f"{Path(windows_copy).with_name('EmbITE_open_report.bat')}",
+                        file=sys.stdout,
+                    )
+
+                if download_path:
+                    print(
+                        "HTML report (WSL path): "
+                        f"{download_path}",
+                        file=sys.stdout,
+                    )
+
+                if (
+                    suite_download
+                    and suite_download != download_path
+                ):
+                    print(
+                        "HTML suite copy: "
+                        f"{suite_download}",
+                        file=sys.stdout,
+                    )
+
+                export_dir = run_report.get(
+                    "html_export_directory",
+                )
+
+                if export_dir:
+                    print(
+                        "HTML export folder: "
+                        f"{export_dir}",
+                        file=sys.stdout,
+                    )
+
+                open_html_report_file(
+                    str(download_path or ""),
+                    windows_copy=windows_copy,
+                )
+
+                if download_path:
+                    report_url = (
+                        start_local_report_http_server(
+                            Path(download_path),
+                        )
+                    )
+
+                    if report_url:
+                        print(
+                            "HTML in browser (paste if needed): "
+                            f"{report_url}",
+                            file=sys.stdout,
+                        )
+                        subprocess.run(
+                            [
+                                "powershell.exe",
+                                "-NoProfile",
+                                "-Command",
+                                f"Start-Process '{report_url}'",
+                            ],
+                            check=False,
+                        )
 
             except Exception as exc:
 
