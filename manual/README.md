@@ -13,11 +13,7 @@ Enterprise validation framework for embedded and semiconductor systems.
 | **[EmbITE_Complete_Manual.docx](EmbITE_Complete_Manual.docx)** | **All manuals in one Word document (with table of contents)** |
 | [EmbITE_Complete_Manual.doc](EmbITE_Complete_Manual.doc) | Same content, legacy `.doc` (RTF) for older Word |
 | Regenerate Word manual | `./manual/build_word_manual.sh` |
-| **[Android RK TFT Feasibility (Word)](EmbITE_Android_RK_TFT_Feasibility.docx)** | Feasibility study — download / share |
-| [Android RK TFT Feasibility (.doc)](EmbITE_Android_RK_TFT_Feasibility.doc) | Legacy Word format |
-| [Source markdown](EmbITE_Android_RK_TFT_Feasibility.md) | Edit and run `./manual/build_android_feasibility_doc.sh` |
-| **[Presentation (PPT)](EmbITE_Android_RK_TFT_Feasibility.pptx)** | 6-slide deck for stakeholders |
-| Regenerate PPT | `python manual/build_android_feasibility_ppt.py` |
+| **[Android RK TFT Feasibility](EmbITE_Android_RK_TFT_Feasibility.docx)** | Feasibility study (Word) |
 | **[Requirements matrix (Excel)](EmbITE_Requirements_Matrix.xlsx)** | SoC IP + Phase 1 U-Boot + Phase 2 Linux + Phase 3 perf + EmbITE status |
 | Regenerate matrix | `python manual/build_requirements_matrix.py` |
 | **[Stage & shell architecture](EmbITE_Stage_and_Shell_Architecture.md)** | U-Boot vs Linux detection, flags, boot transitions, intelligent test selection |
