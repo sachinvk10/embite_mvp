@@ -181,6 +181,38 @@ import shlex
 from utility.exceptions import BlockedActionError
 
 
+_USB_INTERFACE_CLASS_NAMES = {
+    "00": "Device-specific",
+    "01": "Audio",
+    "02": "Communications (CDC)",
+    "03": "HID",
+    "05": "Physical",
+    "06": "Image (PTP)",
+    "07": "Printer",
+    "08": "Mass Storage",
+    "09": "Hub",
+    "0a": "CDC Data",
+    "0b": "Smart Card",
+    "0e": "Video",
+    "0f": "Personal Healthcare",
+    "dc": "Diagnostic",
+    "e0": "Wireless Controller",
+    "ef": "Miscellaneous",
+    "fe": "Application-specific",
+    "ff": "Vendor-specific",
+}
+
+_USB_DEVICE_CLASS_NAMES = {
+    "00": "Composite / per-interface",
+    "01": "Audio",
+    "02": "Communications",
+    "03": "HID",
+    "09": "Hub",
+    "ef": "Miscellaneous",
+    "ff": "Vendor-specific",
+}
+
+
 class USB:
     """
     Reusable EmbITE USB validation interface.
@@ -208,6 +240,102 @@ class USB:
     # ==========================================================
     # PUBLIC DSL API
     # ==========================================================
+
+    def peripherals(self):
+        """
+        DSL:
+            USB_PERIPHERALS
+
+        Report keyboards, mice, Wi-Fi/Ethernet adapters, card readers,
+        and other external USB devices with speed and USB class metadata.
+        """
+
+        devices = self._enumerate_usb_devices()
+
+        self.context.set(
+            "usb.devices",
+            devices,
+        )
+
+        if not devices:
+            return (
+                "No external USB peripherals detected. "
+                "Attach devices and re-run USB_LIST or USB_PERIPHERALS."
+            )
+
+        type_order = [
+            "KEYBOARD_MOUSE",
+            "KEYBOARD",
+            "MOUSE",
+            "WIFI_ADAPTER",
+            "NETWORK",
+            "CARD_READER",
+            "STORAGE",
+            "HID",
+            "HUB",
+            "SERIAL",
+            "VIDEO",
+            "AUDIO",
+            "COMMUNICATION",
+            "OTHER",
+        ]
+
+        buckets = {name: [] for name in type_order}
+
+        for device in devices:
+
+            device_type = device.get(
+                "type",
+                "OTHER",
+            )
+
+            if device_type not in buckets:
+                buckets[
+                    "OTHER"
+                ].append(
+                    device
+                )
+            else:
+                buckets[
+                    device_type
+                ].append(
+                    device
+                )
+
+        lines = [
+            "USB peripherals summary "
+            f"({len(devices)} device(s)):"
+        ]
+
+        for device_type in type_order:
+
+            group = buckets.get(
+                device_type,
+                [],
+            )
+
+            if not group:
+                continue
+
+            lines.append("")
+            lines.append(
+                f"=== {device_type} "
+                f"({len(group)}) ==="
+            )
+
+            for index, device in enumerate(
+                group,
+                start=1,
+            ):
+                lines.append("")
+                lines.extend(
+                    self._device_detail_lines(
+                        device,
+                        index,
+                    )
+                )
+
+        return "\n".join(lines)
 
     def list_devices(self):
         """
@@ -279,65 +407,10 @@ class USB:
                 lines.append("")
 
             lines.extend(
-                [
-                    f"[USB DEVICE {index}]",
-                    (
-                        "USB Path          : "
-                        f"{device.get('usb_path') or 'N/A'}"
-                    ),
-                    (
-                        "Bus               : "
-                        f"{device.get('bus') or 'N/A'}"
-                    ),
-                    (
-                        "Device            : "
-                        f"{device.get('device_number') or 'N/A'}"
-                    ),
-                    (
-                        "Vendor ID         : "
-                        f"{device.get('vendor_id') or 'N/A'}"
-                    ),
-                    (
-                        "Product ID        : "
-                        f"{device.get('product_id') or 'N/A'}"
-                    ),
-                    (
-                        "Manufacturer      : "
-                        f"{device.get('manufacturer') or 'N/A'}"
-                    ),
-                    (
-                        "Product           : "
-                        f"{device.get('product') or 'N/A'}"
-                    ),
-                    (
-                        "Serial            : "
-                        f"{device.get('serial') or 'N/A'}"
-                    ),
-                    (
-                        "USB Version       : "
-                        f"{device.get('version') or 'N/A'}"
-                    ),
-                    (
-                        "Speed             : "
-                        f"{self._format_speed(device.get('speed'))}"
-                    ),
-                    (
-                        "Device Class      : "
-                        f"{device.get('device_class') or 'N/A'}"
-                    ),
-                    (
-                        "Interface Classes : "
-                        f"{device.get('interface_classes') or 'N/A'}"
-                    ),
-                    (
-                        "Driver            : "
-                        f"{device.get('drivers') or 'N/A'}"
-                    ),
-                    (
-                        "Type              : "
-                        f"{device.get('type') or 'UNKNOWN'}"
-                    ),
-                ]
+                self._device_detail_lines(
+                    device,
+                    index,
+                )
             )
 
         return "\n".join(lines)
@@ -412,9 +485,9 @@ class USB:
                 [],
             )
 
-            raise RuntimeError(
-                "USB_DETECT failed: "
-                "no external USB devices detected."
+            return (
+                "No external USB devices detected. "
+                "Only root hubs present, or devices are internal."
             )
 
         # ------------------------------------------------------
@@ -949,28 +1022,42 @@ for dev in /sys/bus/usb/devices/*; do
 
     drivers=""
     interface_classes=""
+    interface_subclasses=""
+    interface_protocols=""
+
+    append_unique()
+    {
+        list="$1"
+        value="$2"
+        if [ -z "$value" ]; then
+            printf '%s' "$list"
+            return
+        fi
+        case ",$list," in
+            *,"$value",*)
+                printf '%s' "$list"
+                ;;
+            *)
+                if [ -n "$list" ]; then
+                    printf '%s,%s' "$list" "$value"
+                else
+                    printf '%s' "$value"
+                fi
+                ;;
+        esac
+    }
 
     for interface in /sys/bus/usb/devices/"$name":*; do
 
         [ -e "$interface" ] || continue
 
         class=$(read_attr "$interface/bInterfaceClass")
+        subclass=$(read_attr "$interface/bInterfaceSubClass")
+        protocol=$(read_attr "$interface/bInterfaceProtocol")
 
-        if [ -n "$class" ]; then
-
-            case ",$interface_classes," in
-                *,"$class",*)
-                    ;;
-                *)
-                    if [ -n "$interface_classes" ]; then
-                        interface_classes="${interface_classes},${class}"
-                    else
-                        interface_classes="$class"
-                    fi
-                    ;;
-            esac
-
-        fi
+        interface_classes=$(append_unique "$interface_classes" "$class")
+        interface_subclasses=$(append_unique "$interface_subclasses" "$subclass")
+        interface_protocols=$(append_unique "$interface_protocols" "$protocol")
 
         if [ -L "$interface/driver" ]; then
 
@@ -1000,7 +1087,7 @@ for dev in /sys/bus/usb/devices/*; do
 
     done
 
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$name" \
         "$bus" \
         "$devnum" \
@@ -1013,6 +1100,8 @@ for dev in /sys/bus/usb/devices/*; do
         "$version" \
         "$device_class" \
         "$interface_classes" \
+        "$interface_subclasses" \
+        "$interface_protocols" \
         "$drivers"
 
 done | sort -V
@@ -1045,6 +1134,15 @@ done | sort -V
             while len(fields) < 13:
                 fields.append("")
 
+            if len(fields) >= 15:
+                interface_subclasses = fields[12].strip()
+                interface_protocols = fields[13].strip()
+                drivers_field = fields[14].strip()
+            else:
+                interface_subclasses = ""
+                interface_protocols = ""
+                drivers_field = fields[12].strip()
+
             device = {
                 "usb_path": fields[0].strip(),
                 "bus": fields[1].strip(),
@@ -1058,7 +1156,9 @@ done | sort -V
                 "version": fields[9].strip(),
                 "device_class": fields[10].strip(),
                 "interface_classes": fields[11].strip(),
-                "drivers": fields[12].strip(),
+                "interface_subclasses": interface_subclasses,
+                "interface_protocols": interface_protocols,
+                "drivers": drivers_field,
             }
 
             device[
@@ -1140,22 +1240,84 @@ done | sort -V
             or "usb-storage" in drivers
             or "uas" in drivers
         ):
+
+            card_reader_hints = (
+                "card reader",
+                "cardreader",
+                "sd reader",
+                "cf reader",
+                "multicard",
+                "flash reader",
+            )
+
+            if any(
+                hint in product
+                for hint in card_reader_hints
+            ):
+                return "CARD_READER"
+
+            manufacturer = (
+                device.get(
+                    "manufacturer",
+                    "",
+                )
+                or ""
+            ).lower()
+
+            if any(
+                hint in manufacturer
+                for hint in card_reader_hints
+            ):
+                return "CARD_READER"
+
             return "STORAGE"
 
         # ------------------------------------------------------
         # Keyboard / Mouse / HID
         # ------------------------------------------------------
 
+        protocols = {
+            item.strip().lower()
+            for item in (
+                device.get(
+                    "interface_protocols",
+                    "",
+                )
+                or ""
+            ).split(",")
+            if item.strip()
+        }
+
         if "03" in classes:
 
-            if "keyboard" in product:
-                return "KEYBOARD"
+            has_keyboard_protocol = (
+                "01" in protocols
+            )
+            has_mouse_protocol = (
+                "02" in protocols
+            )
+
+            # Unified Logitech / similar dongles expose
+            # HID protocol 01 (keyboard) and 02 (mouse).
+            if (
+                has_keyboard_protocol
+                and has_mouse_protocol
+            ):
+                return "KEYBOARD_MOUSE"
 
             if (
-                "mouse" in product
-                or "receiver" in product
+                has_mouse_protocol
+                or "mouse" in product
+                or "trackball" in product
+                or "trackpad" in product
             ):
-                return "MOUSE/HID"
+                return "MOUSE"
+
+            if (
+                has_keyboard_protocol
+                or "keyboard" in product
+            ):
+                return "KEYBOARD"
 
             return "HID"
 
@@ -1188,6 +1350,28 @@ done | sort -V
         # USB Network
         # ------------------------------------------------------
 
+        wifi_drivers = (
+            "rtl8xxxu",
+            "rtw_",
+            "rtw88",
+            "rtw89",
+            "mt76",
+            "mt7921u",
+            "mt7601u",
+            "ath9k_htc",
+            "carl9170",
+            "mwifiex_usb",
+            "brcmfmac",  # some USB dongles
+            "zl10356",
+            "rndis_wlan",
+        )
+
+        if "e0" in classes or any(
+            token in drivers
+            for token in wifi_drivers
+        ):
+            return "WIFI_ADAPTER"
+
         network_drivers = (
             "r8152",
             "cdc_ether",
@@ -1195,6 +1379,8 @@ done | sort -V
             "asix",
             "ax88179_178a",
             "rndis_host",
+            "qmi_wwan",
+            "cdc_mbim",
         )
 
         if any(
@@ -1232,13 +1418,6 @@ done | sort -V
             or "0a" in classes
         ):
             return "COMMUNICATION"
-
-        # ------------------------------------------------------
-        # Wireless
-        # ------------------------------------------------------
-
-        if "e0" in classes:
-            return "WIRELESS"
 
         return "OTHER"
 
@@ -1572,34 +1751,43 @@ printf '%s\n' "$driver"
                 start=1,
             ):
 
-                lines.extend(
-                    [
-                        (
-                            f"Device {device_index} Path : "
-                            f"{device.get('usb_path') or 'N/A'}"
-                        ),
-                        (
-                            f"Device {device_index}      : "
-                            f"{device.get('product') or 'Unknown'}"
-                        ),
-                        (
-                            f"Device {device_index} Type : "
-                            f"{device.get('type') or 'UNKNOWN'}"
-                        ),
-                        (
-                            f"Device {device_index} VID  : "
-                            f"{device.get('vendor_id') or 'N/A'}"
-                        ),
-                        (
-                            f"Device {device_index} PID  : "
-                            f"{device.get('product_id') or 'N/A'}"
-                        ),
-                        (
-                            f"Device {device_index} Driver: "
-                            f"{device.get('drivers') or 'N/A'}"
-                        ),
-                    ]
-                )
+                device_fields = [
+                    (
+                        f"Device {device_index} Path ",
+                        device.get("usb_path"),
+                    ),
+                    (
+                        f"Device {device_index}      ",
+                        device.get("product"),
+                    ),
+                    (
+                        f"Device {device_index} Type ",
+                        device.get("type"),
+                    ),
+                    (
+                        f"Device {device_index} VID  ",
+                        device.get("vendor_id"),
+                    ),
+                    (
+                        f"Device {device_index} PID  ",
+                        device.get("product_id"),
+                    ),
+                    (
+                        f"Device {device_index} Driver",
+                        device.get("drivers"),
+                    ),
+                ]
+
+                for label, value in device_fields:
+
+                    if not self._metadata_value_present(
+                        value
+                    ):
+                        continue
+
+                    lines.append(
+                        f"{label}: {value}"
+                    )
 
             storage_nodes = port.get(
                 "storage_nodes",
@@ -1613,12 +1801,6 @@ printf '%s\n' "$driver"
                     + ", ".join(
                         storage_nodes
                     )
-                )
-
-            else:
-
-                lines.append(
-                    "Storage Nodes : None"
                 )
 
         return "\n".join(lines)
@@ -1734,6 +1916,166 @@ printf '%s\n' "$driver"
     # ==========================================================
     # FORMATTING HELPERS
     # ==========================================================
+
+    @classmethod
+    def _decode_class_codes(
+        cls,
+        codes,
+        mapping,
+    ):
+        labels = []
+
+        for code in (
+            codes or ""
+        ).split(","):
+
+            code = code.strip().lower()
+
+            if not code:
+                continue
+
+            name = mapping.get(
+                code,
+                "Unknown",
+            )
+
+            labels.append(
+                f"{code} ({name})"
+            )
+
+        return (
+            ", ".join(labels)
+            if labels
+            else "N/A"
+        )
+
+    @staticmethod
+    def _metadata_value_present(
+        value,
+    ):
+        if value is None:
+            return False
+
+        text = str(value).strip()
+
+        if not text:
+            return False
+
+        if text.upper() in {
+            "N/A",
+            "NONE",
+            "UNKNOWN",
+        }:
+            return False
+
+        return True
+
+    def _device_detail_lines(
+        self,
+        device,
+        index,
+    ):
+        device_class = (
+            device.get("device_class") or ""
+        ).lower()
+
+        interface_classes = self._decode_class_codes(
+            device.get("interface_classes"),
+            _USB_INTERFACE_CLASS_NAMES,
+        )
+
+        device_class_label = self._decode_class_codes(
+            device_class,
+            _USB_DEVICE_CLASS_NAMES,
+        )
+
+        speed = self._format_speed(
+            device.get("speed")
+        )
+
+        candidates = [
+            (
+                "Role",
+                device.get("type"),
+            ),
+            (
+                "USB Path",
+                device.get("usb_path"),
+            ),
+            (
+                "Bus",
+                device.get("bus"),
+            ),
+            (
+                "Device",
+                device.get("device_number"),
+            ),
+            (
+                "Vendor ID",
+                device.get("vendor_id"),
+            ),
+            (
+                "Product ID",
+                device.get("product_id"),
+            ),
+            (
+                "Manufacturer",
+                device.get("manufacturer"),
+            ),
+            (
+                "Product",
+                device.get("product"),
+            ),
+            (
+                "Serial",
+                device.get("serial"),
+            ),
+            (
+                "USB Version",
+                device.get("version"),
+            ),
+            (
+                "Speed",
+                speed,
+            ),
+            (
+                "Device Class",
+                device_class_label,
+            ),
+            (
+                "Interface Classes",
+                interface_classes,
+            ),
+            (
+                "Interface SubCls",
+                device.get("interface_subclasses"),
+            ),
+            (
+                "HID Protocols",
+                device.get("interface_protocols"),
+            ),
+            (
+                "Driver",
+                device.get("drivers"),
+            ),
+        ]
+
+        lines = [
+            f"[USB DEVICE {index}]",
+        ]
+
+        for label, value in candidates:
+
+            if not self._metadata_value_present(
+                value
+            ):
+                continue
+
+            lines.append(
+                f"{label:<18}: {value}"
+            )
+
+        return lines
 
     @staticmethod
     def _format_speed(

@@ -297,6 +297,28 @@ GET_MEMORY
 
 The .tst filename does not restrict which DSL APIs can be used inside it.
 
+7.1 Selective test runs (USB only, HDMI only, mix)
+
+See manual/Test_suites.md for named ``suites`` and ``--suite`` on the command line.
+
+7.2 HDMI validation DSL
+
+Generic HDMI port validation (any Linux DUT with DRM sysfs) is documented in:
+
+    manual/HDMI_DSL.md
+
+Example test file:
+
+    projects/<project>/tests/HDMI.tst
+
+Add it to project.yaml when you want HDMI checks to run:
+
+    tests:
+      - tests/HDMI.tst
+
+HDMI DSL actions: HDMI_LIST, HDMI_DETECT, HDMI_SELECT, HDMI_STATUS, HDMI_EDID,
+HDMI_MODES, HDMI_CURRENT_MODE, HDMI_SET_MODE, HDMI_AUDIO, HDMI_SIGNAL.
+
 8. Run the Raspberry Pi 5 Project
 
 From the EmbITE repository root:

@@ -1,0 +1,9 @@
+# Full read-only power-management validation suite.
+
+PM_LIST
+PM_DETECT
+PM_CPU_INFO
+PM_THERMAL
+PM_THROTTLE
+PM_POWER_SUPPLY
+PM_SUSPEND_INFO

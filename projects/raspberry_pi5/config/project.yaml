@@ -99,27 +99,120 @@ dut:
     # When true, EmbITE asks for the password at runtime.
     password_prompt: true
 
+  # U-Boot stage — mandatory for tests_uboot/ suites (not SSH).
+  boot_connection:
+
+    type: serial
+
+    # Host port: Linux /dev/ttyUSB0 or Windows COM3 via EMBITE_HOST_SERIAL_PORT.
+    port: ""
+
+    baud: 115200
+
 
 # ============================================================
 # TEST SUITES
 # ============================================================
 #
-# Test files are executed in this order.
+# Paths are relative to projects/raspberry_pi5/
 #
-# Paths are relative to:
-#
-#   projects/raspberry_pi5/
-#
-# Example:
-#
-#   projects/raspberry_pi5/tests/system.tst
-#   projects/raspberry_pi5/tests/USB.tst
+#   tests_linux/   — Linux SSH DSL (GET_*, USB_*, HDMI_*, NET_*, …)
+#   tests_uboot/   — Bootloader DSL (serial only; future UBOOT_*)
 #
 # ============================================================
 
+# Linux-stage default list (paths under tests_linux/).
 tests:
 
-  - tests/USB.tst
+  - tests_linux/USB.tst
+
+
+# Named suites for selective runs (--suite). Comma-separate to mix.
+#
+#   python -m src.embite projects/raspberry_pi5 --suite hdmi
+#   python -m src.embite projects/raspberry_pi5 --suite os,hdmi
+#   python -m src.embite projects/raspberry_pi5 --suite all
+#
+# Without --suite, only the ``tests`` list above runs.
+
+suites:
+
+  os:
+    - tests_linux/system.tst
+
+  usb:
+    - tests_linux/USB.tst
+
+  usb_inventory:
+    - tests_linux/USB_inventory.tst
+
+  hdmi:
+    - tests_linux/HDMI.tst
+
+  # USB peripheral inventory + HDMI (no USB storage required).
+  usb_hdmi:
+    - tests_linux/USB_inventory.tst
+    - tests_linux/HDMI.tst
+
+  display_board:
+    - tests_linux/HDMI_display_board.tst
+
+  peripheral_metadata:
+    - tests_linux/peripheral_metadata.tst
+
+  pm:
+    - tests_linux/PM.tst
+
+  pm_inventory:
+    - tests_linux/PM_inventory.tst
+
+  pm_cpu:
+    - tests_linux/PM_cpu.tst
+
+  pm_thermal:
+    - tests_linux/PM_thermal.tst
+
+  pm_read_only:
+    - tests_linux/PM_read_only.tst
+
+  # Read-only DUT validation: OS, USB inventory, HDMI, PM (no storage / no C-states).
+  validation:
+    - tests_linux/system.tst
+    - tests_linux/USB_inventory.tst
+    - tests_linux/HDMI_connected.tst
+    - tests_linux/PM_read_only.tst
+    - tests_linux/NET_read_only.tst
+    - tests_linux/serial_read_only.tst
+
+  hdmi_connected:
+    - tests_linux/HDMI_connected.tst
+
+  net:
+    - tests_linux/NET.tst
+
+  net_inventory:
+    - tests_linux/NET_inventory.tst
+
+  net_ethernet:
+    - tests_linux/NET_ethernet.tst
+
+  net_read_only:
+    - tests_linux/NET_read_only.tst
+
+  serial_read_only:
+    - tests_linux/serial_read_only.tst
+
+  net_wireless:
+    - tests_linux/NET_wireless.tst
+
+  all:
+    - tests_linux/system.tst
+    - tests_linux/USB.tst
+    - tests_linux/HDMI.tst
+
+  # Bootloader stage — serial mandatory (see dut.boot_connection).
+  uboot_smoke:
+    - tests_uboot/storage_smoke.tst
 
 
 # ============================================================
@@ -140,6 +233,53 @@ reporting:
 
   # Show the same execution information on console.
   console: true
+
+
+# ============================================================
+# EMAIL REPORT (optional)
+# ============================================================
+#
+# Sends an organized summary after each run. Addresses are
+# configured here only — not hard-coded in EmbITE source.
+#
+# Gmail example:
+#   smtp_host: smtp.gmail.com
+#   smtp_port: 587
+#   use_tls: true
+#
+# Set SMTP password via environment (never in this file):
+#
+#   export EMBITE_SMTP_PASSWORD='your-app-password'
+#
+# ============================================================
+
+email:
+
+  enabled: false
+
+  smtp_host: smtp.gmail.com
+  smtp_port: 587
+  use_tls: true
+  use_ssl: false
+
+  # Login user (defaults to email.from if omitted).
+  username: sachin.vk10@gmail.com
+
+  from: sachin.vk10@gmail.com
+
+  to:
+    - sachin@nyxses.com
+
+  # Optional copy recipients.
+  cc: []
+
+  subject: "EmbITE run {project} - {status}"
+
+  # Attach styled HTML report (same file as report/runs/*.html).
+  attach_html: true
+
+  # Optional: also attach the plain-text run log.
+  attach_log: false
 
 
 # ============================================================
@@ -195,6 +335,30 @@ reporting:
 #   Unrelated system storage must never be modified.
 #
 # ============================================================
+
+hdmi:
+
+  # Auto: DRM sysfs first, then VideoCore tvservice when DRM has no HDMI.
+  backend: auto
+
+  # Pi 5 has two micro-HDMI; Pi 2 legacy reports one. Count is informational
+  # unless strict_port_count is true (set true for a fixed Pi 5-only bench).
+  expected_ports: 2
+  strict_port_count: false
+
+# Power management (read-only validation; see manual/PM_power_management.md).
+pm: {}
+
+# Networking / Ethernet (read-only; see manual/NET_networking.md).
+network:
+
+  expected_ethernet: eth0
+
+  # Empty = NET_PING uses default IPv4 gateway.
+  ping_hosts: []
+
+  ping_count: 2
+  ping_timeout_sec: 3
 
 storage:
 

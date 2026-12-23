@@ -86,7 +86,7 @@ dut:
     type: ssh
 
     # Raspberry Pi 5 IP address.
-    host: 192.168.29.210
+    host: 10.141.102.10
 
     # SSH port.
     port: 22
@@ -120,6 +120,23 @@ dut:
 tests:
 
   - tests/USB.tst
+
+
+suites:
+
+  os:
+    - tests/system.tst
+
+  usb:
+    - tests/USB.tst
+
+  hdmi:
+    - tests/HDMI.tst
+
+  all:
+    - tests/system.tst
+    - tests/USB.tst
+    - tests/HDMI.tst
 
 
 # ============================================================

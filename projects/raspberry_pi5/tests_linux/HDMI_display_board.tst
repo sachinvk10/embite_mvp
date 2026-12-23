@@ -1,0 +1,15 @@
+# Display board validation on micro-HDMI 2 (EmbITE PORT2).
+# Requires display connected and kmsprint on DUT (mesa-utils).
+
+HDMI_DETECT
+HDMI_SELECT 2
+
+HDMI_STATUS
+HDMI_LINK_INFO
+HDMI_EDID
+HDMI_EDID_DUMP
+HDMI_MODES
+HDMI_TIMING
+HDMI_BANDWIDTH
+HDMI_CURRENT_MODE
+HDMI_AUDIO_DETAIL

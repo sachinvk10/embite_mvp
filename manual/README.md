@@ -4,6 +4,27 @@ EmbITE - Embedded Integrated Test Environment
 
 Enterprise validation framework for embedded and semiconductor systems.
 
+## Documentation index
+
+| Guide | Description |
+|-------|-------------|
+| **[Architecture](architecture.md)** | **System design: shared engine, CLI vs pytest, diagrams** |
+| **[CLI User Guide](CLI_User_Guide.md)** | **Complete Python CLI flow: setup, `project.yaml`, suites, reports** |
+| **[EmbITE_Complete_Manual.docx](EmbITE_Complete_Manual.docx)** | **All manuals in one Word document (with table of contents)** |
+| [EmbITE_Complete_Manual.doc](EmbITE_Complete_Manual.doc) | Same content, legacy `.doc` (RTF) for older Word |
+| Regenerate Word manual | `./manual/build_word_manual.sh` |
+| **[Android RK TFT Feasibility](EmbITE_Android_RK_TFT_Feasibility.docx)** | Feasibility study (Word) |
+| **[Requirements matrix (Excel)](EmbITE_Requirements_Matrix.xlsx)** | SoC IP + Phase 1 U-Boot + Phase 2 Linux + Phase 3 perf + EmbITE status |
+| Regenerate matrix | `python manual/build_requirements_matrix.py` |
+| **[Stage & shell architecture](EmbITE_Stage_and_Shell_Architecture.md)** | U-Boot vs Linux detection, flags, boot transitions, intelligent test selection |
+| [Execution steps](Execution%20steps.md) | MVP walkthrough |
+| [Test suites](Test_suites.md) | `--suite` selection |
+| [HDMI DSL](HDMI_DSL.md) | Display validation |
+| [USB peripherals](USB_peripherals.md) | Inventory and roles |
+| [Networking](NET_networking.md) | Ethernet / ping DSL |
+| [Power management](PM_power_management.md) | PM read-only DSL |
+| [Email report](Email_report.md) | SMTP configuration |
+
 ## Architecture
 
 - `board_action/` - Host to DUT connection and control

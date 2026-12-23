@@ -1,0 +1,7 @@
+# Network discovery (read-only).
+
+NET_CAPABILITIES
+NET_LIST
+NET_DETECT
+NET_GATEWAY
+NET_DNS
