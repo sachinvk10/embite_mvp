@@ -104,6 +104,10 @@ Run RK3588:
 
 python -m src.embite projects/rk3588
 
+See **manual/architecture.md** for system design (shared engine, CLI, pytest, diagrams).
+
+See **manual/CLI_User_Guide.md** for the full Python CLI guide (config through HTML reports).
+
 See manual/Test_suites.md for selective USB / HDMI / OS runs.
 
 Execution Flow
